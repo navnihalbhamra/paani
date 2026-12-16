@@ -1,0 +1,7 @@
+project_id = "paani"
+[functions.remind]
+verify_jwt = false
+[functions.checkout]
+verify_jwt = false
+[functions.webhook]
+verify_jwt = false

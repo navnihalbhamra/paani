@@ -1,0 +1,792 @@
+import React, { useState as state, useEffect as effect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Moon,
+  Sun,
+  Settings,
+  Volume2,
+  Undo2,
+  GlassWater,
+  Flame,
+  Check,
+  Droplet,
+  X,
+  Bell,
+  Play,
+  ArrowRight,
+  LogOut,
+  Headphones,
+  ChevronRight,
+  UserRound,
+} from "lucide-react";
+import "@fontsource-variable/nunito";
+import "@fontsource-variable/dm-sans";
+import "@fontsource/noto-sans-devanagari/700.css";
+import Scene from "./Scene";
+import {
+  db,
+  defaults,
+  lines,
+  query,
+  dateKey,
+  worker,
+  subscribe,
+  disconnect,
+  play,
+  publicProgress,
+} from "./data";
+import "./style.css";
+const url = new URL(location.href),
+  slug = url.searchParams.get("progress");
+const read = (key, fallback) =>
+  JSON.parse(localStorage.getItem("paani." + key) || "null") ?? fallback;
+function Progress({ handle }) {
+  const [value, set] = state();
+  effect(() => {
+    const refresh = () =>
+      publicProgress(handle)
+        .then(set)
+        .catch(() => set(null));
+    refresh();
+    const timer = setInterval(refresh, 15000);
+    return () => clearInterval(timer);
+  }, [handle]);
+  return value ? (
+    <div className="embed">
+      <div className="row">
+        <b>
+          <Droplet size={17} /> {handle === "navnihal" ? "Navnihal" : "Paani"}{" "}
+          today
+        </b>
+        <b>
+          {value.total} / {value.goal} ml
+        </b>
+      </div>
+      <Meter {...value} />
+    </div>
+  ) : slug ? (
+    <p>Progress unavailable</p>
+  ) : null;
+}
+function Meter({ total, goal }) {
+  return (
+    <div
+      className="meter"
+      role="progressbar"
+      aria-label="Water today"
+      aria-valuemax={goal}
+      aria-valuenow={Math.min(total, goal)}
+    >
+      <div style={{ width: Math.min(100, (total / goal) * 100) + "%" }} />
+    </div>
+  );
+}
+function App() {
+  const [dark, theme] = state(read("night", false)),
+    [modal, open] = state(""),
+    [profile, setProfile] = state(read("profile", defaults)),
+    [logs, setLogs] = state(read("logs", [])),
+    [user, login] = state(null),
+    [access, allow] = state(false),
+    [admin, manage] = state(false);
+  const [voices, setVoices] = state(lines),
+    [index, choose] = state(0),
+    [talking, talk] = state(""),
+    [now, tick] = state(Date.now()),
+    [message, notify] = state(""),
+    [busy, lock] = state(false),
+    [install, prompt] = state(null);
+  const activeUser = useRef(null),
+    revision = useRef(0);
+  activeUser.current = user?.id;
+  const dialog = useRef(),
+    pending = useRef(url.searchParams.get("say"));
+  const today = dateKey(now, profile.zone),
+    pack = voices.filter((v) => v.pack === profile.pack),
+    current = pack[index % pack.length];
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(today + "T12:00Z");
+    d.setUTCDate(d.getUTCDate() + i - 6);
+    const key = d.toISOString().slice(0, 10),
+      items = logs.filter((l) => dateKey(l.created_at, profile.zone) === key);
+    const total = items.reduce((n, l) => n + l.ml, 0);
+    return {
+      key,
+      items,
+      total,
+      hit:
+        total >=
+        (i === 6 ? profile.goal : items.at(-1)?.target || profile.goal),
+      label: d.toLocaleDateString("en", { weekday: "short", timeZone: "UTC" }),
+    };
+  });
+  const { items, total, hit } = days[6];
+  let streak = 0;
+  for (let i = hit ? 6 : 5; i >= 0 && days[i].hit; i--) streak++;
+  const glass = profile.unit === "glasses",
+    unit = glass ? 250 : 1;
+  function say(line) {
+    talk(line.id);
+    play(line, (err) => {
+      talk("");
+      if (typeof err === "string") notify(err);
+    });
+  }
+  async function run(fn) {
+    if (busy) return;
+    lock(true);
+    try {
+      await fn();
+    } catch (e) {
+      notify(e.message || "Please try again.");
+    } finally {
+      lock(false);
+    }
+  }
+  effect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    localStorage["paani.night"] = JSON.stringify(dark);
+  }, [dark]);
+  effect(() => {
+    if (modal) dialog.current.showModal();
+    else dialog.current.close();
+  }, [modal]);
+  effect(() => {
+    const t = setTimeout(() => notify(""), 4000);
+    return () => clearTimeout(t);
+  }, [message]);
+  effect(() => {
+    const handler = (e) => {
+      e.preventDefault();
+      prompt(e);
+    };
+    window.addEventListener("beforeinstallprompt", handler);
+    const t = setInterval(() => tick(Date.now()), 15000);
+    const auth = db?.auth.onAuthStateChange((_, s) => login(s?.user || null));
+    if (worker)
+      navigator.serviceWorker
+        .register("/sw.js")
+        .catch((e) => notify(e.message));
+    return () => {
+      clearInterval(t);
+      auth?.data.subscription.unsubscribe();
+      window.removeEventListener("beforeinstallprompt", handler);
+    };
+  }, []);
+  async function refresh() {
+    const version = ++revision.current;
+    const data = await query(
+      db
+        .from("intake_logs")
+        .select("*")
+        .gte("created_at", new Date(Date.now() - 9 * 86400000).toISOString())
+        .order("created_at"),
+    );
+    if (activeUser.current === user?.id && version === revision.current)
+      setLogs(data);
+  }
+  effect(() => {
+    if (!db) return;
+    let cancelled = false;
+    query(db.from("voice_lines").select("*").order("id"))
+      .then((v) => {
+        if (v.length && !cancelled) setVoices(v);
+      })
+      .catch(() => {});
+    if (!user) {
+      setVoices(lines);
+      setProfile(read("profile", defaults));
+      setLogs(read("logs", []));
+      allow(false);
+      manage(false);
+      return;
+    }
+    setLogs([]);
+    allow(false);
+    manage(false);
+    open("");
+    const load = async () => {
+      const [p, ok, role] = await Promise.all([
+        query(db.from("profiles").select("*").single()),
+        query(db.rpc("unlocked")),
+        query(db.from("user_roles").select("*")),
+      ]);
+      if (cancelled) return;
+      setProfile(p);
+      allow(ok);
+      manage(!!role.length);
+      if (!ok) open("Unlock Paani");
+      else {
+        open((m) => (m === "Unlock Paani" ? "" : m));
+        await refresh();
+      }
+    };
+    load().catch((e) => notify(e.message));
+    const retry = url.searchParams.has("paid")
+      ? setTimeout(() => load().catch((e) => notify(e.message)), 3500)
+      : null;
+    const sub = db
+      .channel("today")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "intake_logs" },
+        () => refresh().catch((e) => notify(e.message)),
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "profiles" },
+        (e) => setProfile(e.new),
+      )
+      .subscribe();
+    const sync = () => {
+      if (document.visibilityState === "visible")
+        load().catch((e) => notify(e.message));
+    };
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      cancelled = true;
+      clearTimeout(retry);
+      db.removeChannel(sub);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [user?.id]);
+  effect(() => {
+    const receive = (e) => {
+      const id = e.data?.line;
+      const line = voices.find((v) => v.id === id);
+      if (line) {
+        choose(Number(id.slice(-1)));
+        say(line);
+      }
+    };
+    if (pending.current && access) {
+      receive({ data: { line: pending.current } });
+      pending.current = null;
+      history.replaceState({}, "", location.pathname);
+    }
+    navigator.serviceWorker?.addEventListener("message", receive);
+    return () =>
+      navigator.serviceWorker?.removeEventListener("message", receive);
+  }, [voices, access]);
+  async function drink(undo) {
+    if (user && !access) return open("Unlock Paani");
+    const item = {
+      id: crypto.randomUUID(),
+      created_at: new Date().toISOString(),
+      ml: 250,
+      target: profile.goal,
+    };
+    if (user) {
+      await query(
+        undo
+          ? db.from("intake_logs").delete().eq("id", items.at(-1).id)
+          : db
+              .from("intake_logs")
+              .insert({ user_id: user.id, ml: 250, target: profile.goal }),
+      );
+      await refresh();
+    } else {
+      const result = undo
+        ? logs.filter((l) => l.id !== items.at(-1).id)
+        : [...logs, item];
+      localStorage["paani.logs"] = JSON.stringify(result);
+      setLogs(result);
+    }
+    if (!undo) {
+      choose((i) => (i + 1) % 3);
+      if (!hit && total + 250 >= profile.goal)
+        notify("Goal reached! Shabaash! 💙");
+    }
+    tick(Date.now());
+  }
+  function settings() {
+    open(user && !access ? "Unlock Paani" : "Settings");
+  }
+  async function save(e) {
+    const data = Object.fromEntries(new FormData(e.target));
+    if (data.wake === data.sleep)
+      throw Error("Choose different wake and sleep times.");
+    const p = {
+      ...data,
+      shared: !!data.shared,
+      goal: Number(data.goal) * (data.unit === "glasses" ? 250 : 1),
+      minutes: Number(data.minutes),
+    };
+    if (user)
+      await query(
+        db.from("profiles").update(p).eq("user_id", user.id).select().single(),
+      );
+    else localStorage["paani.profile"] = JSON.stringify(p);
+    setProfile({ ...profile, ...p });
+    choose(0);
+    open("");
+    notify("Settings saved");
+  }
+  async function replace(line, file) {
+    if (!file) return;
+    const path = crypto.randomUUID() + ".mp3";
+    await query(db.storage.from("voices").upload(path, file));
+    await query(
+      db
+        .from("voice_lines")
+        .update({ audio_path: path, is_custom: true })
+        .eq("id", line.id)
+        .select()
+        .single(),
+    );
+    setVoices(voices.map((v) => (v === line ? { ...v, audio_path: path } : v)));
+    notify("Recording updated");
+  }
+  return (
+    <>
+      <Scene />
+      <header>
+        <button className="brand" onClick={() => open("About Paani")}>
+          <img src={import.meta.env.BASE_URL + "drop.svg"} />
+          Paani
+        </button>
+        <nav>
+          <button title="Switch theme" onClick={() => theme(!dark)}>
+            {dark ? <Sun /> : <Moon />}
+          </button>
+          <button title="Settings" onClick={settings}>
+            <Settings />
+          </button>
+          <button
+            className="sign"
+            onClick={() =>
+              open(user ? "Account" : db ? "Sign in" : "Voice packs")
+            }
+          >
+            {user ? <UserRound /> : db ? "Sign in" : "Voices"}
+            {!user && <ArrowRight size={18} />}
+          </button>
+        </nav>
+      </header>
+      <main>
+        <button
+          className={"bubble " + (talking ? "playing" : "")}
+          onClick={() => say(current)}
+          title="Play reminder"
+        >
+          <span>{current.text}</span>
+          <i>
+            <Volume2 size={21} />
+          </i>
+        </button>
+        <div className="friend">
+          <span>✦</span>
+          <img
+            className={talking ? "bounce" : ""}
+            key={total}
+            src={import.meta.env.BASE_URL + "drop.svg"}
+            alt="Paani waving"
+          />
+          <span>✦</span>
+        </div>
+        <section className="card">
+          <div className="row">
+            <h1>Today’s water</h1>
+            <button className="pill" onClick={() => open("Voice packs")}>
+              <Headphones size={17} />
+              {profile.pack}
+              <ChevronRight size={15} />
+            </button>
+          </div>
+          <div className="row numbers">
+            <div>
+              <strong>{total / unit}</strong> / {profile.goal / unit}{" "}
+              {profile.unit}
+            </div>
+            <b>{Math.round((total / profile.goal) * 100)}%</b>
+          </div>
+          <Meter total={total} goal={profile.goal} />
+          <div className="actions">
+            <button
+              className="primary drink"
+              disabled={busy}
+              onClick={() => run(() => drink(false))}
+            >
+              <GlassWater /> I drank <span>+250 ml</span>
+            </button>
+            <button
+              className="undo"
+              title="Undo last drink"
+              disabled={!items.length || busy}
+              onClick={() => run(() => drink(true))}
+            >
+              <Undo2 />
+            </button>
+          </div>
+          <div className="row week">
+            <h2>
+              <Flame fill="#ffb137" color="#f87828" size={21} />
+              {streak} day streak
+            </h2>
+            <span>Last 7 days</span>
+          </div>
+          <div className="row days">
+            {days.map((d, i) => (
+              <div
+                key={d.key}
+                className={i === 6 ? "today" : ""}
+                title={d.key + " · " + d.total + " ml"}
+              >
+                <i className={d.hit ? "hit" : d.total ? "part" : ""}>
+                  {d.hit ? (
+                    <Check />
+                  ) : (
+                    <Droplet size={18} fill="currentColor" strokeWidth={1} />
+                  )}
+                </i>
+                {d.label}
+              </div>
+            ))}
+          </div>
+        </section>
+        <button
+          className="foot"
+          onClick={() => open(user ? "Settings" : "About Paani")}
+        >
+          {user ? (
+            <>
+              <Bell size={16} />
+              Reminder settings
+            </>
+          ) : (
+            <>
+              {db
+                ? "Sync & get reminders for $1 once"
+                : "Local preview · About Paani"}{" "}
+              <ArrowRight size={16} />
+            </>
+          )}
+        </button>
+      </main>
+      <dialog
+        ref={dialog}
+        onCancel={() => open("")}
+        onClick={(e) => {
+          if (e.target === dialog.current) open("");
+        }}
+      >
+        <article key={modal}>
+          <div className="row">
+            <h2>{modal}</h2>
+            <button title="Close" onClick={() => open("")}>
+              <X />
+            </button>
+          </div>
+          {modal === "Settings" && (
+            <SettingsForm
+              {...{ profile, user, open, save, run, busy, install, admin }}
+            />
+          )}
+          {modal === "Voice packs" && (
+            <>
+              <p>Tap to play a line. Choose your pack in Settings.</p>
+              {Object.keys(Object.groupBy(voices, (v) => v.pack)).map(
+                (name) => (
+                  <div key={name}>
+                    <h3>{name}</h3>
+                    {voices
+                      .filter((v) => v.pack === name)
+                      .map((v) => (
+                        <div key={v.id}>
+                          <button className="line" onClick={() => say(v)}>
+                            {talking === v.id ? (
+                              <Volume2 />
+                            ) : (
+                              <Play size={16} />
+                            )}
+                            {v.text}
+                          </button>
+                          {admin && (
+                            <label>
+                              Replace MP3
+                              <input
+                                type="file"
+                                accept="audio/mpeg"
+                                onChange={(e) =>
+                                  run(() => replace(v, e.target.files[0]))
+                                }
+                              />
+                            </label>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                ),
+              )}
+              <button className="primary" onClick={settings}>
+                Choose voice
+              </button>
+            </>
+          )}
+          {modal === "About Paani" && (
+            <>
+              <h3>A little nudge to drink water.</h3>
+              <p>
+                Pick a voice and set your hours.{" "}
+                {db
+                  ? "Pay $1 once. Your tracker works locally before sign-in."
+                  : "The $1 unlock, sign-in and notifications are coming later."}{" "}
+                Local drinks stay in this browser.
+              </p>
+              <button className="line" onClick={() => open("Voice packs")}>
+                <Volume2 />
+                Listen to four voice packs
+              </button>
+              <Progress handle="navnihal" />
+              <button
+                className="primary"
+                onClick={() => (user || !db ? settings() : open("Sign in"))}
+              >
+                {user || !db ? "Settings" : "Sign in"}
+              </button>
+            </>
+          )}
+          {modal === "Sign in" &&
+            (db ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const email = e.target.email.value;
+                  run(async () => {
+                    await query(
+                      db.auth.signInWithOtp({
+                        email,
+                        options: { emailRedirectTo: location.origin },
+                      }),
+                    );
+                    notify("Check your inbox for a sign-in link.");
+                  });
+                }}
+              >
+                <p>Unlock device sync and reminders for $1 once.</p>
+                <button
+                  type="button"
+                  className="line"
+                  onClick={() =>
+                    run(() =>
+                      query(
+                        db.auth.signInWithOAuth({
+                          provider: "google",
+                          options: { redirectTo: location.origin },
+                        }),
+                      ),
+                    )
+                  }
+                >
+                  Continue with Google
+                </button>
+                <label>
+                  Email
+                  <input name="email" type="email" required />
+                </label>
+                <button disabled={busy} className="primary">
+                  Email me a sign-in link
+                </button>
+              </form>
+            ) : (
+              <>
+                <p>
+                  This preview saves drinks in this browser. Google and email
+                  sign-in, sync and payments need a cloud connection.
+                </p>
+                <button className="primary" onClick={() => open("")}>
+                  Continue locally
+                </button>
+              </>
+            ))}
+          {modal === "Unlock Paani" && (
+            <>
+              <p>
+                Pay $1 once to unlock tracking across devices and voice
+                reminders.{" "}
+              </p>
+              {import.meta.env.VITE_TEST_CHECKOUT === "true" ? (
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      const session = await query(
+                        db.functions.invoke("checkout", { body: {} }),
+                      );
+                      location.assign(session.url);
+                    })
+                  }
+                >
+                  Test checkout · $1
+                </button>
+              ) : (
+                <p>Checkout is awaiting provider setup.</p>
+              )}
+              <button onClick={() => open("Account")}>Account</button>
+            </>
+          )}
+          {modal === "Account" && (
+            <>
+              <p>{user?.email}</p>
+              <button
+                className="line"
+                onClick={() =>
+                  run(async () => {
+                    await disconnect(user.id);
+                    await query(db.auth.signOut());
+                    open("");
+                  })
+                }
+              >
+                <LogOut />
+                Sign out
+              </button>
+            </>
+          )}
+          {message && <div role="status">{message}</div>}
+        </article>
+      </dialog>
+      {message && !modal && <aside role="status">{message}</aside>}
+    </>
+  );
+}
+function SettingsForm({ profile: p, user, open, save, run, busy, install }) {
+  const [unit, set] = state(p.unit);
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        run(() => save(e));
+      }}
+    >
+      <div className="pair">
+        <label>
+          Daily goal
+          <input
+            key={unit}
+            name="goal"
+            type="number"
+            min="1"
+            max={unit === "ml" ? 20000 : 80}
+            required
+            defaultValue={unit === "ml" ? p.goal : Math.ceil(p.goal / 250)}
+          />
+        </label>
+        <label>
+          Unit
+          <select
+            name="unit"
+            value={unit}
+            onChange={(e) => set(e.target.value)}
+          >
+            <option>glasses</option>
+            <option>ml</option>
+          </select>
+        </label>
+      </div>
+      <small>One glass is 250 ml.</small>
+      <div className="pair">
+        <label>
+          Wake up
+          <input
+            name="wake"
+            type="time"
+            required
+            defaultValue={p.wake.slice(0, 5)}
+          />
+        </label>
+        <label>
+          Bedtime
+          <input
+            name="sleep"
+            type="time"
+            required
+            defaultValue={p.sleep.slice(0, 5)}
+          />
+        </label>
+      </div>
+      <label>
+        Time zone
+        <select name="zone" defaultValue={p.zone}>
+          {[
+            ...new Set([p.zone, "UTC", ...Intl.supportedValuesOf("timeZone")]),
+          ].map((z) => (
+            <option key={z}>{z}</option>
+          ))}
+        </select>
+      </label>
+      <div className="pair">
+        <label>
+          Remind every
+          <select name="minutes" defaultValue={p.minutes}>
+            {[15, 30, 45, 60, 90, 120, 180].map((m) => (
+              <option key={m} value={m}>
+                {m} min
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Voice
+          <select name="pack" defaultValue={p.pack}>
+            {["Hindi", "Punjabi", "English", "Hinglish"].map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {user ? (
+        <>
+          <label>
+            <input type="checkbox" defaultChecked={p.shared} name="shared" />{" "}
+            Share daily progress publicly
+          </label>
+          {p.shared && (
+            <a href={"/?progress=" + p.slug}>View public progress</a>
+          )}
+          <button
+            type="button"
+            className="line"
+            onClick={() =>
+              run(() =>
+                localStorage.deviceOwner === user.id
+                  ? disconnect(user.id)
+                  : subscribe(user.id),
+              )
+            }
+          >
+            <Bell />
+            {localStorage.deviceOwner === user.id ? "Disable" : "Enable"}{" "}
+            reminders here
+          </button>
+        </>
+      ) : (
+        <p>
+          {db
+            ? "Sign in to activate reminders."
+            : "This preview saves settings locally. Cloud reminders are unavailable."}
+        </p>
+      )}
+      <details>
+        <summary>Install on this device</summary>
+        <p>
+          Use your browser’s Install or Add to Home Screen option. On iPhone,
+          use Safari’s Share menu first, then enable reminders in the installed
+          app. When closed, tap the notification for audio.
+        </p>
+        {install && (
+          <button type="button" onClick={() => install.prompt()}>
+            Install Paani
+          </button>
+        )}
+      </details>
+      <button className="primary" disabled={busy}>
+        Save settings
+      </button>
+    </form>
+  );
+}
+createRoot(document.getElementById("root")).render(
+  slug ? <Progress handle={slug} /> : <App />,
+);
