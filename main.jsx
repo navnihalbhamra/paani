@@ -112,7 +112,8 @@ function App() {
     [busy, lock] = state(false),
     [install, prompt] = state(null);
   const activeUser = useRef(null),
-    revision = useRef(0);
+    revision = useRef(0),
+    hasCupColumn = useRef(false);
   activeUser.current = user?.id;
   const dialog = useRef(),
     pending = useRef(url.searchParams.get("say"));
@@ -138,8 +139,10 @@ function App() {
   const { items, total, hit } = days[6];
   let streak = 0;
   for (let i = hit ? 6 : 5; i >= 0 && days[i].hit; i--) streak++;
-  const glass = profile.unit === "glasses",
-    unit = glass ? 250 : 1;
+  const cup = Math.min(5000, Math.max(1, Number(profile.cup) || 250)),
+    glass = profile.unit === "glasses",
+    unit = glass ? cup : 1,
+    fmt = (n) => (glass ? Math.round((n / unit) * 10) / 10 : n);
   function say(line) {
     setPendingVoice(null);
     talk(line.id);
@@ -253,7 +256,8 @@ function App() {
         query(db.from("user_roles").select("*")),
       ]);
       if (cancelled) return;
-      setProfile(p);
+      hasCupColumn.current = "cup" in p;
+      setProfile({ ...p, cup: p.cup ?? read("cup." + user.id, 250) });
       allow(ok);
       manage(!!role.length);
       clearTimeout(retry);
@@ -290,7 +294,11 @@ function App() {
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "profiles" },
-        (e) => setProfile(e.new),
+        (e) =>
+          setProfile((prev) => ({
+            ...e.new,
+            cup: e.new.cup ?? prev.cup ?? 250,
+          })),
       )
       .subscribe();
     const sync = () => {
@@ -329,17 +337,25 @@ function App() {
     const item = {
       id: crypto.randomUUID(),
       created_at: new Date().toISOString(),
-      ml: 250,
+      ml: cup,
       target: profile.goal,
     };
     if (user) {
-      await query(
-        undo
-          ? db.from("intake_logs").delete().eq("id", items.at(-1).id)
-          : db
-              .from("intake_logs")
-              .insert({ user_id: user.id, ml: 250, target: profile.goal }),
-      );
+      try {
+        await query(
+          undo
+            ? db.from("intake_logs").delete().eq("id", items.at(-1).id)
+            : db
+                .from("intake_logs")
+                .insert({ user_id: user.id, ml: cup, target: profile.goal }),
+        );
+      } catch (e) {
+        if (String(e?.message || "").includes("intake_logs_ml_check"))
+          throw Error(
+            `Run supabase/cup.sql in Supabase SQL Editor to log ${cup} ml cups.`,
+          );
+        throw e;
+      }
       await refresh();
     } else {
       const result = undo
@@ -350,7 +366,7 @@ function App() {
     }
     if (!undo) {
       choose((i) => (i + 1) % 3);
-      if (!hit && total + 250 >= profile.goal)
+      if (!hit && total + cup >= profile.goal)
         notify("Goal reached! Shabaash! 💙");
     }
     tick(Date.now());
@@ -358,23 +374,60 @@ function App() {
   function settings() {
     open(user && !access ? "Unlock Paani" : "Settings");
   }
+  async function saveCup(value) {
+    unlockAudio();
+    const nextCup = Math.round(Number(value));
+    if (!Number.isFinite(nextCup) || nextCup < 1 || nextCup > 5000)
+      throw Error("Choose a cup size between 1 and 5000 ml.");
+    const next = { ...profile, cup: nextCup };
+    if (user) {
+      localStorage["paani.cup." + user.id] = JSON.stringify(nextCup);
+      if (hasCupColumn.current)
+        await query(
+          db
+            .from("profiles")
+            .update({ cup: nextCup })
+            .eq("user_id", user.id)
+            .select()
+            .single(),
+        );
+    } else localStorage["paani.profile"] = JSON.stringify(next);
+    setProfile(next);
+    open("");
+    notify(`Cup size set to ${nextCup} ml`);
+  }
   async function save(e) {
     unlockAudio();
     const data = Object.fromEntries(new FormData(e.target));
     if (data.wake === data.sleep)
       throw Error("Choose different wake and sleep times.");
+    const nextCup = Math.round(Number(data.cup) || cup);
+    if (!Number.isFinite(nextCup) || nextCup < 1 || nextCup > 5000)
+      throw Error("Choose a cup size between 1 and 5000 ml.");
     const p = {
       ...data,
       shared: !!data.shared,
-      goal: Number(data.goal) * (data.unit === "glasses" ? 250 : 1),
+      goal: Math.min(
+        20000,
+        Number(data.goal) * (data.unit === "glasses" ? nextCup : 1),
+      ),
       minutes: Number(data.minutes),
     };
-    if (user)
+    delete p.cup;
+    if (user) {
+      localStorage["paani.cup." + user.id] = JSON.stringify(nextCup);
+      const patch = hasCupColumn.current ? { ...p, cup: nextCup } : p;
       await query(
-        db.from("profiles").update(p).eq("user_id", user.id).select().single(),
+        db
+          .from("profiles")
+          .update(patch)
+          .eq("user_id", user.id)
+          .select()
+          .single(),
       );
-    else localStorage["paani.profile"] = JSON.stringify(p);
-    setProfile({ ...profile, ...p });
+    } else
+      localStorage["paani.profile"] = JSON.stringify({ ...p, cup: nextCup });
+    setProfile({ ...profile, ...p, cup: nextCup });
     choose(0);
     open("");
     notify("Settings saved");
@@ -462,16 +515,26 @@ function App() {
         <section className="card">
           <div className="row">
             <h1>Today’s water</h1>
-            <button className="pill" onClick={() => open("Voice packs")}>
-              <Headphones size={17} />
-              {profile.pack}
-              <ChevronRight size={15} />
-            </button>
+            <div className="pills">
+              <button
+                type="button"
+                className="cup-chip"
+                onClick={() => open("Cup size")}
+                title="Change cup or bottle size"
+              >
+                <GlassWater size={15} />
+                {cup} ml
+              </button>
+              <button className="pill" onClick={() => open("Voice packs")}>
+                <Headphones size={17} />
+                {profile.pack}
+                <ChevronRight size={15} />
+              </button>
+            </div>
           </div>
           <div className="row numbers">
             <div>
-              <strong>{total / unit}</strong> / {profile.goal / unit}{" "}
-              {profile.unit}
+              <strong>{fmt(total)}</strong> / {fmt(profile.goal)} {profile.unit}
             </div>
             <b>{Math.round((total / profile.goal) * 100)}%</b>
           </div>
@@ -482,7 +545,7 @@ function App() {
               disabled={busy}
               onClick={() => run(() => drink(false))}
             >
-              <GlassWater /> I drank <span>+250 ml</span>
+              <GlassWater /> I drank <span>+{cup} ml</span>
             </button>
             <button
               className="undo"
@@ -577,6 +640,7 @@ function App() {
               }}
             />
           )}
+          {modal === "Cup size" && <CupForm {...{ cup, saveCup, run, busy }} />}
           {modal === "Voice packs" && (
             <>
               <p>Tap to play a line. Choose your pack in Settings.</p>
@@ -807,6 +871,49 @@ function App() {
     </>
   );
 }
+function CupForm({ cup: initial, saveCup, run, busy }) {
+  const [value, setValue] = state(initial);
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        run(() => saveCup(value));
+      }}
+    >
+      <p>
+        Pick a quick preset or enter your exact cup, glass, or bottle size in
+        ml.
+      </p>
+      <div className="presets">
+        {[250, 350, 500, 750, 1000].map((ml) => (
+          <button
+            key={ml}
+            type="button"
+            className={"preset " + (Number(value) === ml ? "active" : "")}
+            onClick={() => setValue(ml)}
+          >
+            {ml} ml
+          </button>
+        ))}
+      </div>
+      <label>
+        Custom size (ml)
+        <input
+          name="cup"
+          type="number"
+          min="1"
+          max="5000"
+          required
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </label>
+      <button className="primary" disabled={busy}>
+        Save cup size
+      </button>
+    </form>
+  );
+}
 function SettingsForm({
   profile: p,
   user,
@@ -819,6 +926,8 @@ function SettingsForm({
   say,
 }) {
   const [unit, set] = state(p.unit);
+  const [cup, setCup] = state(Number(p.cup) || 250);
+  const cupNum = Math.min(5000, Math.max(1, Number(cup) || 250));
   return (
     <form
       onSubmit={(e) => {
@@ -834,9 +943,9 @@ function SettingsForm({
             name="goal"
             type="number"
             min="1"
-            max={unit === "ml" ? 20000 : 80}
+            max={unit === "ml" ? 20000 : Math.floor(20000 / cupNum)}
             required
-            defaultValue={unit === "ml" ? p.goal : Math.ceil(p.goal / 250)}
+            defaultValue={unit === "ml" ? p.goal : Math.ceil(p.goal / cupNum)}
           />
         </label>
         <label>
@@ -851,7 +960,31 @@ function SettingsForm({
           </select>
         </label>
       </div>
-      <small>One glass is 250 ml.</small>
+      <label>
+        Cup / bottle size (ml)
+        <input
+          name="cup"
+          type="number"
+          min="1"
+          max="5000"
+          required
+          value={cup}
+          onChange={(e) => setCup(e.target.value)}
+        />
+      </label>
+      <div className="presets">
+        {[250, 350, 500, 750, 1000].map((ml) => (
+          <button
+            key={ml}
+            type="button"
+            className={"preset " + (Number(cup) === ml ? "active" : "")}
+            onClick={() => setCup(ml)}
+          >
+            {ml} ml
+          </button>
+        ))}
+      </div>
+      <small>One cup is {cupNum} ml.</small>
       <div className="pair">
         <label>
           Wake up
@@ -1218,8 +1351,8 @@ function LandingPage({ voices, talking, say, user, open }) {
             </span>
             <h3>1-tap dopamine loop</h3>
             <p>
-              Every 250 ml tap fills your meter, celebrates milestones, and
-              syncs your 7-day streak across iPhone and desktop.
+              Every tap fills your meter with your custom cup size, celebrates
+              milestones, and syncs your 7-day streak across iPhone and desktop.
             </p>
           </div>
         </div>

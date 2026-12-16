@@ -2,7 +2,7 @@
 
 [Try the tracker](https://navnihalbhamra.github.io/paani/)
 
-Log a 250 ml glass, undo it, set a daily goal and listen to 12 reminders in Hindi, Punjabi, English and Hinglish. The last seven days show which goals you reached. The streak counts consecutive completed days up to seven and keeps yesterday’s streak until today ends.
+Log a glass or custom bottle size (default 250 ml, presets up to 1000 ml or custom ml), undo it, set a daily goal and listen to 12 reminders in Hindi, Punjabi, English and Hinglish. The last seven days show which goals you reached. The streak counts consecutive completed days up to seven and keeps yesterday’s streak until today ends.
 
 The public build connects to Supabase. Guest drinks stay in the browser. Signed-in users need an owner role or a verified Polar purchase for cloud tracking. Account setup and payments are still being tested.
 
@@ -12,7 +12,7 @@ Use Node 24 and npm. Run `npm ci`, then `npm run dev`. Run `npm test` for Postgr
 
 ## Supabase
 
-Use a separate Supabase project for sandbox testing. Apply [the schema](supabase/schemas/paani.sql), [voice lines](supabase/voices.sql) and [owner trigger](supabase/owner.sql) before signup. Substitute the owner's lowercase email privately in the trigger. It grants the owner role only after Supabase verifies the address, sets the time zone to Asia/Kolkata and enables public sharing at the navnihal slug. All other profiles default to private.
+Use a separate Supabase project for sandbox testing. Apply [the schema](supabase/schemas/paani.sql), [voice lines](supabase/voices.sql) and [owner trigger](supabase/owner.sql) before signup. For existing databases created before custom cup sizes, also apply [cup.sql](supabase/cup.sql) in the SQL Editor. Substitute the owner's lowercase email privately in the trigger. It grants the owner role only after Supabase verifies the address, sets the time zone to Asia/Kolkata and enables public sharing at the navnihal slug. All other profiles default to private.
 
 In Auth, set the Site URL and allowed redirect URL to the exact deployment path, including the trailing slash (for example `https://your-app.vercel.app/`). Enable email magic links and [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) for users outside the project team. Enable Google OAuth with the callback shown in Supabase Auth before setting `VITE_GOOGLE_AUTH=true`.
 

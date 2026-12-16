@@ -108,3 +108,20 @@ test("dispatch only eligible users, once per interval across devices", async () 
   await db.exec("update profiles set last_sent=null,goal=250");
   assert.equal((await sql("select * from claim_reminders()")).length, 0);
 });
+test("custom cup sizes and intake log bounds are enforced", async () => {
+  await db.exec("set role authenticated");
+  const [updated] = await sql("update profiles set cup=750 returning cup");
+  assert.equal(updated.cup, 750);
+  await db.exec(
+    `insert into intake_logs(user_id,ml,target) values('${uid}',750,2250)`,
+  );
+  await assert.rejects(
+    sql(`insert into intake_logs(user_id,ml,target) values('${uid}',0,2250)`),
+  );
+  await assert.rejects(
+    sql(
+      `insert into intake_logs(user_id,ml,target) values('${uid}',5001,2250)`,
+    ),
+  );
+  await db.exec("reset role");
+});

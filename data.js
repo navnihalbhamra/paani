@@ -11,6 +11,7 @@ export const db = url && key ? createClient(url, key) : null;
 export const defaults = {
   goal: 2000,
   unit: "glasses",
+  cup: 250,
   wake: "08:00",
   sleep: "22:00",
   zone: Intl.DateTimeFormat().resolvedOptions().timeZone,

@@ -5,6 +5,7 @@ create table public.profiles(
  user_id uuid primary key references auth.users on delete cascade,
  goal integer not null default 2000 check(goal between 1 and 20000),
  unit text not null default 'glasses' check(unit in ('ml','glasses')),
+ cup integer not null default 250 check(cup between 1 and 5000),
  wake time not null default '08:00', sleep time not null default '22:00',
  zone text not null default 'UTC' check(timezone(zone,now()) is not null),
  minutes int not null default 60 check(minutes in (15,30,45,60,90,120,180)),
@@ -14,7 +15,7 @@ create table public.profiles(
 );
 create table public.intake_logs(
  id uuid primary key default gen_random_uuid(),user_id uuid not null references profiles on delete cascade,
- ml int not null check(ml=250),target int not null check(target between 1 and 20000),
+ ml int not null check(ml between 1 and 5000),target int not null check(target between 1 and 20000),
  created_at timestamptz not null default now()
 );
 create index intake_day on public.intake_logs(user_id,created_at);
@@ -42,7 +43,7 @@ alter table purchases enable row level security;
 alter table voice_lines enable row level security;
 revoke all on profiles,intake_logs,push_subscriptions,user_roles,purchases,voice_lines from anon,authenticated,public;
 grant select on profiles,intake_logs,push_subscriptions,user_roles,purchases,voice_lines to authenticated;
-grant update(goal,unit,wake,sleep,zone,minutes,pack,shared) on profiles to authenticated;
+grant update(goal,unit,cup,wake,sleep,zone,minutes,pack,shared) on profiles to authenticated;
 grant insert(user_id,ml,target),delete on intake_logs to authenticated;
 grant delete on push_subscriptions to authenticated;
 grant update(audio_path,is_custom) on voice_lines to authenticated;

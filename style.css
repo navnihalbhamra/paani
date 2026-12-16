@@ -262,12 +262,46 @@ dialog {
 h1 {
   font-size: 24px;
 }
-.pill {
+.pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.pill,
+.cup-chip {
   font-size: 14px;
   font-weight: 800;
   padding: 8px 10px 8px 12px;
   gap: 6px;
   border-radius: 22px;
+  background: var(--soft);
+  color: var(--blue);
+  white-space: nowrap;
+}
+.cup-chip {
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.preset {
+  background: var(--soft);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.preset.active {
+  background: var(--blue);
+  color: white;
+  border-color: var(--blue);
 }
 .numbers {
   margin: 8px 0 10px;
@@ -570,7 +604,8 @@ b {
     height: 30px;
   }
   h1 {
-    font-size: 21px;
+    font-size: 19px;
+    white-space: nowrap;
   }
   .drink {
     font-size: 20px;
