@@ -1,6 +1,6 @@
 # Paani 💧
 
-[Try the tracker](https://navnihalbhamra.github.io/paani/)
+[Try the tracker](https://paani-ten.vercel.app/)
 
 Log a glass or custom bottle size (default 250 ml, presets up to 1000 ml or custom ml), undo it, set a daily goal and listen to 12 reminders in Hindi, Punjabi, English and Hinglish. The last seven days show which goals you reached. The streak counts consecutive completed days up to seven and keeps yesterday’s streak until today ends.
 
@@ -8,13 +8,13 @@ The public build connects to Supabase. Guest drinks stay in the browser. Signed-
 
 ## Local development
 
-Use Node 24 and npm. Run `npm ci`, then `npm run dev`. Run `npm test` for Postgres rule tests with simulated auth roles and Polar SDK and webhook fixtures. Run `npm run browser` with Chrome installed for desktop and mobile tracker checks and audio decoding. Run `npm run build` for a root deployment or `npm run build -- --base=/paani/` for the static preview.
+Use Node 24 and npm. Run `npm ci`, then `npm run dev`. Run `npm test` for Postgres rule tests with simulated auth roles and Polar SDK and webhook fixtures. Run `npm run browser` with Chrome installed for desktop and mobile tracker checks and audio decoding. Run `npm run build` for the production Vercel bundle.
 
 ## Supabase
 
 Use a separate Supabase project for sandbox testing. Apply [the schema](supabase/schemas/paani.sql), [voice lines](supabase/voices.sql) and [owner trigger](supabase/owner.sql) before signup. For existing databases created before custom cup sizes, also apply [cup.sql](supabase/cup.sql) in the SQL Editor. Substitute the owner's lowercase email privately in the trigger. It grants the owner role only after Supabase verifies the address, sets the time zone to Asia/Kolkata and enables public sharing at the navnihal slug. All other profiles default to private.
 
-In Auth, set the Site URL and allowed redirect URL to the exact deployment path, including the trailing slash (for example `https://your-app.vercel.app/`). Enable email magic links and [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) for users outside the project team. Enable Google OAuth with the callback shown in Supabase Auth before setting `VITE_GOOGLE_AUTH=true`.
+In Auth, set the Site URL and allowed redirect URL to the exact Vercel deployment URL, including the trailing slash (`https://paani-ten.vercel.app/`). Enable email magic links and [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) for users outside the project team. Enable Google OAuth with the callback shown in Supabase Auth before setting `VITE_GOOGLE_AUTH=true`.
 
 Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env.production.local` for local production builds, or in Vercel Project Settings → Environment Variables (see `.env.example`). Keep all server secrets out of Vite and source control. The guest tracker also works with no environment variables.
 
@@ -22,7 +22,7 @@ Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env.production.
 
 1. Import the repository into Vercel (Vite preset, `npm run build`, output `dist`, configured in `vercel.json` with Service Worker no-cache headers and immutable `/audio/*` caching).
 2. Add the public frontend variables from `.env.example` in Vercel (`VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_VAPID_PUBLIC_KEY`, `VITE_ENABLE_PUSH=true`, `VITE_PRODUCTION_HOST` set to your Vercel production domain or comma-separated hostnames, `VITE_GOOGLE_AUTH`, `VITE_POLAR_ENVIRONMENT=production`).
-3. Update Supabase Auth **Site URL** and **Redirect URLs** to `https://your-app.vercel.app/`, and update Supabase Edge Function secret `APP_URL=https://your-app.vercel.app/`.
+3. Update Supabase Auth **Site URL** and **Redirect URLs** to `https://paani-ten.vercel.app/`, and update Supabase Edge Function secret `APP_URL=https://paani-ten.vercel.app/`.
 4. Redeploy `remind`, `checkout`, and `webhook` Edge Functions if modified, and keep `POLAR_ENVIRONMENT=production` with `POLAR_PRODUCTION_*` secrets for live billing.
 
 ### Push and recordings
@@ -45,7 +45,7 @@ The owner or admin can replace public recordings under Voice packs. Files must b
 The public RPC exposes only today's total and goal in ml for shared profiles. The iframe refreshes every 15 seconds. Use this snippet on navnihal.com after verified owner sign-in.
 
 ```html
-<iframe title="Navnihal’s water today" src="https://navnihalbhamra.github.io/paani/?progress=navnihal" width="100%" height="94" style="border:0;max-width:420px"></iframe>
+<iframe title="Navnihal’s water today" src="https://paani-ten.vercel.app/?progress=navnihal" width="100%" height="94" style="border:0;max-width:420px"></iframe>
 ```
 
 ## Polar
