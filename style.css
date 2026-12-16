@@ -436,6 +436,32 @@ details {
 summary {
   cursor: pointer;
 }
+.tip {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 11px 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 10px 0 14px;
+}
+.tip b,
+.steps b {
+  display: inline;
+  color: var(--ink);
+  font-weight: 800;
+}
+.steps {
+  margin: 0 0 12px;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.steps li {
+  margin: 9px 0;
+}
 .pair {
   gap: 14px;
 }

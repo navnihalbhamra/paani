@@ -610,6 +610,13 @@ function App() {
                 <Volume2 />
                 Listen to four voice packs
               </button>
+              <button
+                className="line"
+                onClick={() => open("Announce Notifications")}
+              >
+                <Bell />
+                iPhone Announce Notifications guide
+              </button>
               <Progress handle="navnihal" />
               <button
                 className="primary"
@@ -746,6 +753,11 @@ function App() {
               )}
               <button onClick={() => open("Account")}>Account</button>
             </>
+          )}
+          {modal === "Announce Notifications" && (
+            <AnnounceGuide
+              {...{ user, open, run, busy, current, say, notify }}
+            />
           )}
           {modal === "Account" && (
             <>
@@ -906,13 +918,31 @@ function SettingsForm({
               Test voice notification
             </button>
           )}
+          <button
+            type="button"
+            className="line"
+            onClick={() => open("Announce Notifications")}
+          >
+            <Headphones />
+            iPhone Announce Notifications guide
+          </button>
         </>
       ) : (
-        <p>
-          {db
-            ? "Sign in to activate reminders."
-            : "This preview saves settings locally. Cloud reminders are unavailable."}
-        </p>
+        <>
+          <p>
+            {db
+              ? "Sign in to activate reminders."
+              : "This preview saves settings locally. Cloud reminders are unavailable."}
+          </p>
+          <button
+            type="button"
+            className="line"
+            onClick={() => open("Announce Notifications")}
+          >
+            <Headphones />
+            iPhone Announce Notifications guide
+          </button>
+        </>
       )}
       <details>
         <summary>
@@ -935,6 +965,108 @@ function SettingsForm({
         Save settings
       </button>
     </form>
+  );
+}
+function AnnounceGuide({ user, open, busy, current, say, notify }) {
+  const [countdown, setCountdown] = state(0);
+  const perm =
+    typeof Notification === "undefined"
+      ? "unsupported"
+      : Notification.permission;
+  const subscribed = !!(user && localStorage.deviceOwner === user.id);
+  effect(() => {
+    if (countdown <= 0) return;
+    const t = setTimeout(() => {
+      if (countdown === 1) {
+        setCountdown(0);
+        testNotification(current)
+          .then(() => notify("Test notification sent."))
+          .catch((e) => notify(e.message || "Could not send notification."));
+      } else setCountdown(countdown - 1);
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [countdown]);
+  return (
+    <>
+      <p>
+        Follow these steps on your iPhone to have Siri read your water reminders
+        aloud automatically, and test whether you want it on.
+      </p>
+      <div className="tip">
+        <div>
+          <b>App mode:</b>{" "}
+          {isIOS
+            ? isStandalone
+              ? "Installed on Home Screen"
+              : "Safari browser (Add to Home Screen first)"
+            : "Browser / Desktop"}
+        </div>
+        <div>
+          <b>Notifications:</b>{" "}
+          {perm === "granted"
+            ? subscribed
+              ? "Allowed & active on this device"
+              : "Allowed in browser"
+            : perm === "denied"
+              ? "Blocked in iOS / browser Settings"
+              : perm === "unsupported"
+                ? "Add to Home Screen on iPhone to unlock"
+                : "Not enabled yet"}
+        </div>
+      </div>
+      <ol className="steps">
+        <li>
+          <b>Add Paani to your iPhone Home Screen</b>: Open this site in{" "}
+          <b>Safari</b>, tap <b>Share</b>, choose <b>Add to Home Screen</b>, and
+          open Paani from the new Home Screen icon.
+        </li>
+        <li>
+          <b>Enable Paani notifications</b>: Sign in, open <b>Settings</b>, and
+          tap <b>Enable reminders here</b>. Tap <b>Allow</b> when iPhone asks so
+          Paani appears in iOS Settings.
+        </li>
+        <li>
+          <b>Turn on Announce Notifications</b>: Open iPhone{" "}
+          <b>Settings → Notifications → Announce Notifications</b>, turn{" "}
+          <b>Announce Notifications</b> on (Headphones / CarPlay), then scroll
+          to <b>Paani</b> and switch it on.
+        </li>
+        <li>
+          <b>Choose what fits you</b>: When enabled, Siri announces your
+          reminder (for example, “{current.text}”) over AirPods, Beats, or
+          CarPlay—even while locked. Keep it off for regular chimes and tap a
+          notification whenever you want the voice clip.
+        </li>
+      </ol>
+      {perm === "granted" ? (
+        <button
+          type="button"
+          className="primary"
+          disabled={busy || countdown > 0}
+          onClick={() => setCountdown(4)}
+        >
+          {countdown > 0
+            ? `Sending in ${countdown}s — switch to Home or lock iPhone…`
+            : "Send test notification (4s delay)"}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="primary"
+          onClick={() => open(user || !db ? "Settings" : "Sign in")}
+        >
+          {user
+            ? "Go to Settings to enable"
+            : db
+              ? "Sign in to enable"
+              : "Back to Settings"}
+        </button>
+      )}
+      <button type="button" className="line" onClick={() => say(current)}>
+        <Volume2 />
+        Preview in-app voice clip
+      </button>
+    </>
   );
 }
 createRoot(document.getElementById("root")).render(
