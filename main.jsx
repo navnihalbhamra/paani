@@ -975,7 +975,7 @@ function SettingsForm({
         </summary>
         <p>
           {isIOS
-            ? "In Safari, tap Share → Add to Home Screen, then open Paani from your Home Screen and enable reminders. For hands-free Siri voice alerts while locked (with AirPods or CarPlay), turn on Settings → Notifications → Announce Notifications for Paani. Otherwise, tap any reminder to hear the voice clip."
+            ? "In Safari, tap Share → Add to Home Screen, then open Paani from your Home Screen and enable reminders. For Siri voice alerts from your iPhone speaker while locked (no AirPods needed), turn on Settings → Accessibility → Siri → Announce Notifications on Speaker and allow Paani under Settings → Notifications → Announce Notifications."
             : "Use your browser’s Install or Add to Home Screen option. On iPhone, use Safari’s Share → Add to Home Screen first, then enable reminders in the installed app. When closed, tap the notification for voice audio."}
         </p>
         {install && (
@@ -1051,14 +1051,15 @@ function AnnounceGuide({ user, open, busy, current, say, notify }) {
         <li>
           <b>Turn on Announce Notifications</b>: Open iPhone{" "}
           <b>Settings → Notifications → Announce Notifications</b>, turn{" "}
-          <b>Announce Notifications</b> on (Headphones / CarPlay), then scroll
-          to <b>Paani</b> and switch it on.
+          <b>Announce Notifications</b> on, then scroll to <b>Paani</b> and
+          switch it on.
         </li>
         <li>
-          <b>Choose what fits you</b>: When enabled, Siri announces your
-          reminder (for example, “{current.text}”) over AirPods, Beats, or
-          CarPlay—even while locked. Keep it off for regular chimes and tap a
-          notification whenever you want the voice clip.
+          <b>Speak from iPhone speaker (no AirPods needed)</b>: Open iPhone{" "}
+          <b>Settings → Accessibility → Siri</b> and turn on{" "}
+          <b>Announce Notifications on Speaker</b> (also keep Silent Mode off).
+          When locked, Siri speaks your reminder (for example, “{current.text}”)
+          out loud—leave it off if you only want AirPods or regular chimes.
         </li>
       </ol>
       {perm === "granted" ? (
@@ -1208,7 +1209,7 @@ function LandingPage({ voices, talking, say, user, open }) {
             <h3>iPhone Announce Notifications</h3>
             <p>
               Includes a 60-second setup guide after sign-in so Siri reads your
-              reminders aloud over AirPods or CarPlay.
+              reminders aloud from your iPhone speaker or AirPods when locked.
             </p>
           </div>
           <div className="lp-card">
