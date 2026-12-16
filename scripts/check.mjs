@@ -13,7 +13,8 @@ try {
   });
   page.on("pageerror", (e) => console.error(e));
   page.setDefaultTimeout(4000);
-  await page.goto("http://127.0.0.1:5199");
+  await page.goto("http://127.0.0.1:5199/?paid=1&customer_session_token=dummy");
+  assert.equal(new URL(page.url()).search, "?paid=1");
   const click = (s) => page.locator(s).click();
   await page.waitForSelector(".card");
   await page.evaluate(() => document.fonts.ready);

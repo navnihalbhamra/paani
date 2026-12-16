@@ -69,6 +69,7 @@ test("Polar SDK sandbox sends only one fixed USD product for the authenticated u
     if (req.method === "GET") return Response.json(product);
     calls++;
     const data = await req.json();
+    assert.equal(data.customer_email, calls === 1 ? user.email : undefined);
     assert.deepEqual(data.products, [productId]);
     assert.equal(data.allow_discount_codes, false);
     assert.equal(data.external_customer_id, user.id);
@@ -79,12 +80,13 @@ test("Polar SDK sandbox sends only one fixed USD product for the authenticated u
   const polar = createPolar({ accessToken: "test", environment: "sandbox" });
   const create = () => createCheckout(polar, productId, user, app);
   assert.equal((await create()).url, "https://sandbox.polar.sh/example");
+  await createCheckout(polar, productId, { id: user.id }, app);
   product.is_recurring = true;
   await assert.rejects(create);
   product.is_recurring = false;
   product.prices[0].price_amount = 101;
   await assert.rejects(create);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
 });
 test("signed Polar order grants the correct account, including when tax is added", async () => {
   assert.deepEqual(await send(), {

@@ -47,10 +47,33 @@ Deno.serve(async (req) => {
     environment,
     accessToken: required(prefix + "ACCESS_TOKEN"),
   });
+  let step = "initialization";
   try {
-    const session = await createCheckout(polar, productId, user, appUrl.href);
+    const session = await createCheckout(
+      polar,
+      productId,
+      // Sandbox users may use reserved addresses. Enter buyer details in Polar.
+      environment === "sandbox" ? { id: user.id } : user,
+      appUrl.href,
+      (value: string) => {
+        step = value;
+      },
+    );
     return Response.json({ url: session.url }, { headers });
-  } catch {
+  } catch (e) {
+    const err = e as {
+      name?: string;
+      statusCode?: number;
+      error?: { detail?: unknown };
+    };
+    const detail = err.error?.detail;
+    const fields = Array.isArray(detail)
+      ? detail.map((item) => ({ location: item.loc, type: item.type }))
+      : undefined;
+    console.error(
+      "Polar checkout failed",
+      JSON.stringify({ step, status: err.statusCode, name: err.name, fields }),
+    );
     return fail(502);
   }
 });

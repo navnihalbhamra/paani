@@ -1,4 +1,11 @@
-export async function createCheckout(polar, productId, user, appUrl) {
+export async function createCheckout(
+  polar,
+  productId,
+  user,
+  appUrl,
+  stage = (_step) => {},
+) {
+  stage("product lookup");
   const product = await polar.products.get(productId);
   const prices = product.prices.filter((price) => !price.is_archived);
   const price = prices[0];
@@ -11,8 +18,11 @@ export async function createCheckout(polar, productId, user, appUrl) {
     price.amount_type !== "fixed" ||
     price.price_currency !== "usd" ||
     price.price_amount !== 100
-  )
+  ) {
+    stage("price validation");
     throw Error("Expected a single active one-time USD 1.00 price");
+  }
+  stage("checkout creation");
   return polar.checkouts.create({
     products: [productId],
     currency: "usd",

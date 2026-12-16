@@ -3,6 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <script>
+      // Polar can include a customer session on return. This app only needs the paid flag.
+      const returnUrl = new URL(location.href);
+      if (returnUrl.searchParams.has("customer_session_token")) {
+        returnUrl.searchParams.delete("customer_session_token");
+        history.replaceState(history.state, "", returnUrl.href);
+      }
+    </script>
     <meta name="theme-color" content="#96ddff" />
     <title>Paani • Water reminders</title>
     <link rel="icon" href="/drop.svg" />
