@@ -593,7 +593,7 @@ function App() {
                     ? "Sandbox only. No money will be charged."
                     : billing
                       ? "Unlock device sync and reminders for $1 once."
-                      : "Email sign-in is in testing. The $1 Polar unlock is coming soon."}
+                      : "Email sign-in is currently limited to the Paani project team. You can keep tracking water on this device without signing in."}
                 </p>
                 <button
                   type="button"
