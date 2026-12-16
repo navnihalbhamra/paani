@@ -3,7 +3,7 @@ import { setup, required } from "../_shared/setup.ts";
 import { receipt } from "../_shared/payment.js";
 Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response(null, { status: 405 });
-  const { db, prefix, productId } = setup();
+  const { db, prefix, productId, environment } = setup();
   const secret = required(prefix + "WEBHOOK_SECRET");
   try {
     const record = await receipt(
@@ -14,9 +14,15 @@ Deno.serve(async (req) => {
       productId,
     );
     if (!record) return new Response(null, { status: 202 });
+    const sandbox = environment === "sandbox";
+    if (sandbox && record.user_id !== required("POLAR_SANDBOX_USER_ID"))
+      return new Response(null, { status: 403 });
     const { error } = await db
-      .from("purchases")
-      .upsert(record, { onConflict: "user_id", ignoreDuplicates: true });
+      .from(sandbox ? "sandbox_receipts" : "purchases")
+      .upsert(record, {
+        onConflict: sandbox ? "session_id" : "user_id",
+        ignoreDuplicates: true,
+      });
     return new Response(null, { status: error ? 500 : 204 });
   } catch (e) {
     if (e instanceof webhooks.PolarWebhookVerificationError)

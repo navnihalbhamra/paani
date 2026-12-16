@@ -49,9 +49,21 @@ grant update(audio_path,is_custom) on voice_lines to authenticated;
 grant all on profiles,intake_logs,push_subscriptions,user_roles,purchases,voice_lines to service_role;
 create policy own_role on user_roles for select to authenticated using(user_id=(select auth.uid()));
 create policy own_receipt on purchases for select to authenticated using(user_id=(select auth.uid()));
-create function public.unlocked() returns boolean language sql stable security invoker set search_path='' as $$
+create table public.sandbox_receipts(
+ session_id text primary key,
+ user_id uuid not null references public.profiles on delete cascade,
+ received_at timestamptz not null default now()
+);
+create index sandbox_user on public.sandbox_receipts(user_id,received_at);
+alter table public.sandbox_receipts enable row level security;
+revoke all on public.sandbox_receipts from public,anon,authenticated;
+grant select on public.sandbox_receipts to authenticated;
+grant select,insert on public.sandbox_receipts to service_role;
+create policy own_test_receipt on public.sandbox_receipts for select to authenticated using(user_id=(select auth.uid()));
+create or replace function public.unlocked() returns boolean language sql stable security invoker set search_path='' as $$
  select exists(select from public.user_roles where user_id=(select auth.uid()) and role='owner')
  or exists(select from public.purchases where user_id=(select auth.uid()))
+ or exists(select from public.sandbox_receipts where user_id=(select auth.uid()) and received_at>now()-interval '1 hour')
 $$;
 revoke execute on function public.unlocked() from public,anon;
 grant execute on function public.unlocked() to authenticated;

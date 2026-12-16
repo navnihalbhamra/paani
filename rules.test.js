@@ -39,6 +39,24 @@ test("local awake window, quiet hours, interval, goal, overnight and DST", async
     assert.equal(due, expected);
   }
 });
+test("sandbox receipts only unlock the test account for one hour", async () => {
+  await db.exec("set role authenticated");
+  await assert.rejects(
+    sql(
+      `insert into sandbox_receipts(session_id,user_id) values ('fake','${uid}')`,
+    ),
+  );
+  await db.exec(
+    `reset role;insert into sandbox_receipts(session_id,user_id) values ('sandbox','${uid}');set role authenticated`,
+  );
+  assert.deepEqual(await sql("select unlocked()"), [{ unlocked: true }]);
+  assert.deepEqual(await sql("select * from purchases"), []);
+  await db.exec(
+    "reset role;update sandbox_receipts set received_at=now()-interval '61 minutes';set role authenticated",
+  );
+  assert.deepEqual(await sql("select unlocked()"), [{ unlocked: false }]);
+  await db.exec("reset role");
+});
 test("unpaid blocked, owner exempt, paid access scoped and sharing opt-in", async () => {
   await db.exec("set role authenticated");
   assert.deepEqual(await sql("select unlocked()"), [{ unlocked: false }]);

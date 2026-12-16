@@ -20,6 +20,11 @@ Deno.serve(async (req) => {
     error,
   } = await db.auth.getUser(token);
   if (error || !user || !user.email_confirmed_at) return fail(401);
+  if (
+    environment === "sandbox" &&
+    user.id !== required("POLAR_SANDBOX_USER_ID")
+  )
+    return fail(403);
   // A staging UI must never redirect into a live checkout.
   const body = await req.json().catch(() => null);
   if (body?.environment !== environment) return fail(409);
@@ -29,6 +34,14 @@ Deno.serve(async (req) => {
     const result = await query;
     if (result.error) return fail(503);
     if (result.data.length) return fail(409);
+  }
+  if (environment === "sandbox") {
+    const receipt = await db
+      .from("sandbox_receipts")
+      .select("session_id")
+      .eq("user_id", user.id)
+      .gt("received_at", new Date(Date.now() - 3600000).toISOString());
+    if (receipt.error || receipt.data.length) return fail(409);
   }
   const polar = createPolar({
     environment,

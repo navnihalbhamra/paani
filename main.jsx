@@ -38,7 +38,10 @@ import {
 import "./style.css";
 const base = new URL(import.meta.env.BASE_URL, location.origin).href;
 const paymentMode = import.meta.env.VITE_POLAR_ENVIRONMENT;
-const billing = ["sandbox", "production"].includes(paymentMode);
+const sandbox =
+  paymentMode === "sandbox" &&
+  new URL(location.href).searchParams.get("sandbox") === "1";
+const billing = paymentMode === "production" || sandbox;
 const url = new URL(location.href),
   slug = url.searchParams.get("progress");
 const read = (key, fallback) =>
@@ -569,7 +572,12 @@ function App() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   const email = e.target.email.value;
+                  const password = e.target.password?.value;
                   run(async () => {
+                    if (password)
+                      return query(
+                        db.auth.signInWithPassword({ email, password }),
+                      );
                     await query(
                       db.auth.signInWithOtp({
                         email,
@@ -581,9 +589,11 @@ function App() {
                 }}
               >
                 <p>
-                  {billing
-                    ? "Unlock device sync and reminders for $1 once."
-                    : "Email sign-in is in testing. The $1 Polar unlock is coming soon."}
+                  {sandbox
+                    ? "Sandbox only. No money will be charged."
+                    : billing
+                      ? "Unlock device sync and reminders for $1 once."
+                      : "Email sign-in is in testing. The $1 Polar unlock is coming soon."}
                 </p>
                 <button
                   type="button"
@@ -608,8 +618,21 @@ function App() {
                   Email
                   <input name="email" type="email" required />
                 </label>
+                {sandbox && (
+                  <label>
+                    Sandbox password
+                    <input
+                      type="password"
+                      name="password"
+                      autoComplete="current-password"
+                      required
+                    />
+                  </label>
+                )}
                 <button disabled={busy} className="primary">
-                  Email me a sign-in link
+                  {sandbox
+                    ? "Sign in to test checkout"
+                    : "Email me a sign-in link"}
                 </button>
               </form>
             ) : (
