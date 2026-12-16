@@ -18,6 +18,9 @@ import {
   Headphones,
   ChevronRight,
   UserRound,
+  Sparkles,
+  Clock,
+  ShieldCheck,
 } from "lucide-react";
 import "@fontsource-variable/nunito";
 import "@fontsource-variable/dm-sans";
@@ -263,7 +266,9 @@ function App() {
         if (url.searchParams.has("paid")) {
           url.searchParams.delete("paid");
           history.replaceState({}, "", base);
-          notify("Paani unlocked!");
+          notify(
+            "Paani unlocked! Open Settings to enable iPhone voice alerts.",
+          );
         }
         open((m) =>
           ["Unlock Paani", "Confirming payment", "Payment pending"].includes(m)
@@ -416,6 +421,14 @@ function App() {
         </nav>
       </header>
       <main>
+        {!access && (
+          <div className="hero-intro">
+            <span className="hero-badge">
+              <Sparkles size={14} /> Dehydration hits focus before thirst
+            </span>
+            <p className="hero-title">Water reminders with a real voice.</p>
+          </div>
+        )}
         {pendingVoice && !modal && (
           <button
             type="button"
@@ -506,25 +519,34 @@ function App() {
             ))}
           </div>
         </section>
-        <button
-          className="foot"
-          onClick={() => open(user ? "Settings" : "About Paani")}
-        >
-          {user ? (
-            <>
-              <Bell size={16} />
-              Reminder settings
-            </>
-          ) : (
-            <>
-              {db
-                ? "About Paani · $1 lifetime unlock"
-                : "Local preview · About Paani"}{" "}
-              <ArrowRight size={16} />
-            </>
-          )}
-        </button>
+        {access ? (
+          <button className="foot" onClick={() => open("Settings")}>
+            <Bell size={16} />
+            Reminder settings
+          </button>
+        ) : (
+          <div className="hero-cta">
+            <button
+              type="button"
+              className="primary hero-buy"
+              onClick={() =>
+                open(user ? "Unlock Paani" : db ? "Sign in" : "About Paani")
+              }
+            >
+              {user
+                ? "Unlock lifetime access · $1"
+                : db
+                  ? "Sign in · Unlock for $1 once"
+                  : "About Paani · $1 lifetime unlock"}
+              <ArrowRight size={18} />
+            </button>
+            <a className="foot" href="#landing-story">
+              Why Paani works ↓
+            </a>
+          </div>
+        )}
       </main>
+      {!access && <LandingPage {...{ voices, talking, say, user, open }} />}
       <dialog
         ref={dialog}
         onCancel={() => open("")}
@@ -723,8 +745,9 @@ function App() {
           {modal === "Unlock Paani" && (
             <>
               <p>
-                Pay $1 once to unlock tracking across devices and voice
-                reminders.{" "}
+                Pay $1 once (no subscription ever) to unlock cloud sync,
+                scheduled voice reminders in 4 languages, and the iPhone
+                Announce Notifications setup.
               </p>
               {billing ? (
                 <button
@@ -1067,6 +1090,198 @@ function AnnounceGuide({ user, open, busy, current, say, notify }) {
         Preview in-app voice clip
       </button>
     </>
+  );
+}
+function LandingPage({ voices, talking, say, user, open }) {
+  const packs = [
+    {
+      pack: "Hindi",
+      note: "Warm, playful nudge you actually smile at",
+    },
+    {
+      pack: "Punjabi",
+      note: "High-energy reminder that feels like home",
+    },
+    {
+      pack: "Hinglish",
+      note: "Cuts straight through back-to-back meetings",
+    },
+    {
+      pack: "English",
+      note: "Crisp, uplifting cue to take a quick sip",
+    },
+  ];
+  const primaryAction = () =>
+    open(user ? "Unlock Paani" : db ? "Sign in" : "About Paani");
+  return (
+    <div className="landing" id="landing-story">
+      <section className="lp-section">
+        <span className="lp-eyebrow">The silent drain</span>
+        <h2 className="lp-h2">
+          By the time you feel thirsty, your brain is already running behind.
+        </h2>
+        <p className="lp-lead">
+          You don’t skip water because you don’t care. You skip it because deep
+          work, calls, and screens hijack your attention for hours—until the 3
+          PM brain fog, dry lips, and evening headache show up.
+        </p>
+        <div className="lp-grid">
+          <div className="lp-card">
+            <span className="lp-icon">
+              <Clock size={20} />
+            </span>
+            <h3>Silent pings disappear</h3>
+            <p>
+              Standard water apps send robotic banners you swipe away in half a
+              second—and mute by Day 3.
+            </p>
+          </div>
+          <div className="lp-card">
+            <span className="lp-icon">
+              <Flame size={20} />
+            </span>
+            <h3>Fatigue disguised as stress</h3>
+            <p>
+              Even mild dehydration quietly drains energy, mood, and focus
+              before your body sends an obvious signal.
+            </p>
+          </div>
+          <div className="lp-card">
+            <span className="lp-icon">
+              <ShieldCheck size={20} />
+            </span>
+            <h3>Subscription fatigue</h3>
+            <p>
+              Paying $5–$10 every single month just to be reminded to drink
+              water shouldn’t be a recurring bill.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="lp-section">
+        <span className="lp-eyebrow">The Paani solution</span>
+        <h2 className="lp-h2">
+          A friendly voice that makes reaching for your glass feel effortless.
+        </h2>
+        <p className="lp-lead">
+          Tap any voice pack below to hear how Paani breaks through tunnel
+          vision with real personality—and builds a 7-day hydration streak you
+          won’t want to break.
+        </p>
+        <div className="lp-voices">
+          {packs.map(({ pack, note }) => {
+            const sample = voices.find((v) => v.pack === pack) || voices[0];
+            const active = talking === sample?.id;
+            return (
+              <button
+                key={pack}
+                type="button"
+                className={"lp-voice " + (active ? "playing" : "")}
+                onClick={() => sample && say(sample)}
+              >
+                <div className="row">
+                  <span className="lp-pack">{pack}</span>
+                  <i>{active ? <Volume2 size={18} /> : <Play size={16} />}</i>
+                </div>
+                <div className="lp-quote">“{sample?.text}”</div>
+                <small>{note}</small>
+              </button>
+            );
+          })}
+        </div>
+        <div className="lp-grid">
+          <div className="lp-card">
+            <span className="lp-icon">
+              <Bell size={20} />
+            </span>
+            <h3>Awake hours only</h3>
+            <p>
+              Set your wake time, bedtime, and interval. Zero midnight buzzes,
+              and reminders pause automatically once you hit your goal.
+            </p>
+          </div>
+          <div className="lp-card">
+            <span className="lp-icon">
+              <Headphones size={20} />
+            </span>
+            <h3>iPhone Announce Notifications</h3>
+            <p>
+              Includes a 60-second setup guide after sign-in so Siri reads your
+              reminders aloud over AirPods or CarPlay.
+            </p>
+          </div>
+          <div className="lp-card">
+            <span className="lp-icon">
+              <Droplet size={20} />
+            </span>
+            <h3>1-tap dopamine loop</h3>
+            <p>
+              Every 250 ml tap fills your meter, celebrates milestones, and
+              syncs your 7-day streak across iPhone and desktop.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="lp-offer" id="offer">
+        <span className="lp-eyebrow">Founding lifetime deal</span>
+        <h2 className="lp-h2">
+          One coffee costs $5. Lifetime hydration is $1.
+        </h2>
+        <div className="lp-price-row">
+          <span className="lp-price">$1</span>
+          <span className="lp-price-note">
+            one-time unlock · keep it forever · zero subscriptions
+          </span>
+        </div>
+        <ul className="lp-list">
+          <li>
+            <Check size={17} /> All 4 voice packs (Hindi, Punjabi, Hinglish &
+            English)
+          </li>
+          <li>
+            <Check size={17} /> Scheduled Web Push reminders inside your awake
+            window
+          </li>
+          <li>
+            <Check size={17} /> Guided iPhone Home Screen & Announce
+            Notifications setup
+          </li>
+          <li>
+            <Check size={17} /> Real-time cloud sync & 7-day streak history
+          </li>
+          <li>
+            <Check size={17} /> Optional shareable live progress widget
+          </li>
+        </ul>
+        <div className="lp-actions">
+          <button type="button" className="primary" onClick={primaryAction}>
+            {user
+              ? "Unlock lifetime access for $1"
+              : db
+                ? "Sign in & claim $1 lifetime deal"
+                : "About the $1 lifetime deal"}
+            <ArrowRight size={18} />
+          </button>
+          <button
+            type="button"
+            className="line"
+            onClick={() => open("Announce Notifications")}
+          >
+            <Headphones size={18} />
+            See iPhone Announce Notifications guide
+          </button>
+        </div>
+        <div className="lp-journey">
+          <span>1. Sign in</span>
+          <span>→</span>
+          <span>2. Unlock once for $1</span>
+          <span>→</span>
+          <span>3. Enable iPhone Announce Notifications</span>
+        </div>
+      </section>
+    </div>
   );
 }
 createRoot(document.getElementById("root")).render(
