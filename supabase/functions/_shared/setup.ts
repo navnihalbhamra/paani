@@ -1,24 +1,25 @@
-import Stripe from "npm:stripe@23.3.0";
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
+export function required(name: string) {
+  const value = Deno.env.get(name);
+  if (!value) throw Error("Missing " + name);
+  return value;
+}
 export function setup() {
-  const env = (key: string) => Deno.env.get(key) || "";
-  const key = env("STRIPE_TEST_KEY"),
-    price = env("STRIPE_TEST_PRICE"),
-    secret = env("STRIPE_TEST_WEBHOOK_SECRET"),
-    origin = env("APP_ORIGIN");
-  if (
-    !key.startsWith("sk_test_") ||
-    !price ||
-    !secret ||
-    !origin ||
-    env("PAYMENT_SANDBOX") !== "enabled"
-  )
-    throw Error("Test checkout disabled");
+  const environment = required("POLAR_ENVIRONMENT");
+  if (environment !== "sandbox" && environment !== "production")
+    throw Error("Unknown Polar environment");
+  const prefix =
+    environment === "sandbox" ? "POLAR_SANDBOX_" : "POLAR_PRODUCTION_";
+  const productId = required(prefix + "PRODUCT_ID");
+  const db = createClient(
+    required("SUPABASE_URL"),
+    required("SUPABASE_SERVICE_ROLE_KEY"),
+    { auth: { persistSession: false, autoRefreshToken: false } },
+  );
   return {
-    stripe: new Stripe(key),
-    price,
-    secret,
-    origin,
-    db: createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY")),
+    db,
+    environment: environment as "sandbox" | "production",
+    productId,
+    prefix,
   };
 }

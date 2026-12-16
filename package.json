@@ -26,7 +26,8 @@
   },
   "license": "MIT",
   "devDependencies": {
+    "@polar-sh/sdk": "1.6.0",
     "prettier": "3.10.3",
-    "stripe": "23.3.0"
+    "standardwebhooks": "1.4.2"
   }
 }

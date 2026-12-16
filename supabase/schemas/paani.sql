@@ -47,20 +47,20 @@ grant insert(user_id,ml,target),delete on intake_logs to authenticated;
 grant delete on push_subscriptions to authenticated;
 grant update(audio_path,is_custom) on voice_lines to authenticated;
 grant all on profiles,intake_logs,push_subscriptions,user_roles,purchases,voice_lines to service_role;
-create policy own_role on user_roles for select to authenticated using(user_id=auth.uid());
-create policy own_receipt on purchases for select to authenticated using(user_id=auth.uid());
+create policy own_role on user_roles for select to authenticated using(user_id=(select auth.uid()));
+create policy own_receipt on purchases for select to authenticated using(user_id=(select auth.uid()));
 create function public.unlocked() returns boolean language sql stable security invoker set search_path='' as $$
- select exists(select from public.user_roles where user_id=auth.uid() and role='owner')
- or exists(select from public.purchases where user_id=auth.uid())
+ select exists(select from public.user_roles where user_id=(select auth.uid()) and role='owner')
+ or exists(select from public.purchases where user_id=(select auth.uid()))
 $$;
 revoke execute on function public.unlocked() from public,anon;
 grant execute on function public.unlocked() to authenticated;
-create policy own_profile on profiles for select to authenticated using(user_id=auth.uid());
-create policy paid_settings on profiles for update to authenticated using(user_id=auth.uid() and public.unlocked()) with check(user_id=auth.uid() and public.unlocked());
-create policy own_logs on intake_logs for all to authenticated using(user_id=auth.uid() and public.unlocked()) with check(user_id=auth.uid() and public.unlocked());
-create policy own_devices on push_subscriptions for all to authenticated using(user_id=auth.uid()) with check(user_id=auth.uid() and public.unlocked());
+create policy own_profile on profiles for select to authenticated using(user_id=(select auth.uid()));
+create policy paid_settings on profiles for update to authenticated using(user_id=(select auth.uid()) and (select public.unlocked())) with check(user_id=(select auth.uid()) and (select public.unlocked()));
+create policy own_logs on intake_logs for all to authenticated using(user_id=(select auth.uid()) and (select public.unlocked())) with check(user_id=(select auth.uid()) and (select public.unlocked()));
+create policy own_devices on push_subscriptions for all to authenticated using(user_id=(select auth.uid())) with check(user_id=(select auth.uid()) and (select public.unlocked()));
 create policy listen on voice_lines for select to authenticated using(true);
-create policy manage_voices on voice_lines for update to authenticated using(exists(select from user_roles where user_id=auth.uid())) with check(exists(select from user_roles where user_id=auth.uid()));
+create policy manage_voices on voice_lines for update to authenticated using(exists(select from user_roles where user_id=(select auth.uid()))) with check(exists(select from user_roles where user_id=(select auth.uid())));
 
 create function private.add_device(device jsonb) returns void language plpgsql security definer set search_path='' as $$
 declare uid uuid:=auth.uid();
@@ -86,7 +86,7 @@ create function public.progress(handle text) returns table(total int,goal int) l
 grant execute on function public.progress(text),private.shared_total(text) to anon,authenticated;
 
 create function private.due(t timestamptz,z text,w time,s time,minutes int,last_sent timestamptz,total int,goal int)
-returns boolean language sql stable as $$
+returns boolean language sql stable set search_path='' as $$
  select total<goal and (last_sent is null or last_sent+make_interval(mins=>minutes)<=t)
  and case when w<s then local_time>=w and local_time<s else local_time>=w or local_time<s end
  from (select (t at time zone z)::time local_time) a
@@ -107,5 +107,4 @@ grant execute on function public.claim_reminders() to service_role;
 alter publication supabase_realtime add table public.intake_logs,public.profiles;
 alter table public.intake_logs replica identity full;
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types) values('voices','voices',true,5000000,array['audio/mpeg']);
-create policy upload_voice on storage.objects for insert to authenticated with check(bucket_id='voices' and exists(select from public.user_roles where user_id=auth.uid()));
-
+create policy upload_voice on storage.objects for insert to authenticated with check(bucket_id='voices' and exists(select from public.user_roles where user_id=(select auth.uid())));

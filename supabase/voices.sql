@@ -1,0 +1,12 @@
+insert into public.voice_lines(id,pack,text) values ('Hindi0','Hindi','पानी पीलो मालिक!'),
+('Hindi1','Hindi','थोड़ा पानी हो जाए?'),
+('Hindi2','Hindi','चलो, एक गिलास और!'),
+('Punjabi0','Punjabi','ਪਾਣੀ ਪੀ ਲਓ ਜੀ!'),
+('Punjabi1','Punjabi','ਚਲੋ ਜੀ, ਪਾਣੀ ਦਾ ਵੇਲਾ!'),
+('Punjabi2','Punjabi','ਇੱਕ ਗਲਾਸ ਹੋਰ ਹੋ ਜਾਵੇ?'),
+('English0','English','Time for a sip!'),
+('English1','English','Water break, superstar!'),
+('English2','English','Cheers to one more glass!'),
+('Hinglish0','Hinglish','Boss, paani break!'),
+('Hinglish1','Hinglish','Meeting baad mein, paani pehle!'),
+('Hinglish2','Hinglish','Ek sip toh banta hai!') on conflict(id) do nothing;

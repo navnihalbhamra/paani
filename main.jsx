@@ -36,6 +36,9 @@ import {
   publicProgress,
 } from "./data";
 import "./style.css";
+const base = new URL(import.meta.env.BASE_URL, location.origin).href;
+const paymentMode = import.meta.env.VITE_POLAR_ENVIRONMENT;
+const billing = ["sandbox", "production"].includes(paymentMode);
 const url = new URL(location.href),
   slug = url.searchParams.get("progress");
 const read = (key, fallback) =>
@@ -165,7 +168,7 @@ function App() {
     const auth = db?.auth.onAuthStateChange((_, s) => login(s?.user || null));
     if (worker)
       navigator.serviceWorker
-        .register("/sw.js")
+        .register(base + "sw.js")
         .catch((e) => notify(e.message));
     return () => {
       clearInterval(t);
@@ -205,6 +208,8 @@ function App() {
     allow(false);
     manage(false);
     open("");
+    let retry,
+      attempts = 0;
     const load = async () => {
       const [p, ok, role] = await Promise.all([
         query(db.from("profiles").select("*").single()),
@@ -215,16 +220,28 @@ function App() {
       setProfile(p);
       allow(ok);
       manage(!!role.length);
-      if (!ok) open("Unlock Paani");
+      clearTimeout(retry);
+      if (!ok && url.searchParams.has("paid") && attempts++ < 12) {
+        open("Confirming payment");
+        retry = setTimeout(() => load().catch((e) => notify(e.message)), 2500);
+      } else if (!ok)
+        open(url.searchParams.has("paid") ? "Payment pending" : "Unlock Paani");
       else {
-        open((m) => (m === "Unlock Paani" ? "" : m));
+        if (url.searchParams.has("paid")) {
+          url.searchParams.delete("paid");
+          history.replaceState({}, "", base);
+          notify("Paani unlocked!");
+        }
+        open((m) =>
+          ["Unlock Paani", "Confirming payment", "Payment pending"].includes(m)
+            ? ""
+            : m,
+        );
         await refresh();
       }
     };
     load().catch((e) => notify(e.message));
-    const retry = url.searchParams.has("paid")
-      ? setTimeout(() => load().catch((e) => notify(e.message)), 3500)
-      : null;
+
     const sub = db
       .channel("today")
       .on(
@@ -456,7 +473,7 @@ function App() {
           ) : (
             <>
               {db
-                ? "Sync & get reminders for $1 once"
+                ? "About Paani · $1 lifetime unlock"
                 : "Local preview · About Paani"}{" "}
               <ArrowRight size={16} />
             </>
@@ -529,7 +546,7 @@ function App() {
               <p>
                 Pick a voice and set your hours.{" "}
                 {db
-                  ? "Pay $1 once. Your tracker works locally before sign-in."
+                  ? "The one-time unlock is $1. Your tracker works locally before sign-in."
                   : "The $1 unlock, sign-in and notifications are coming later."}{" "}
                 Local drinks stay in this browser.
               </p>
@@ -556,29 +573,36 @@ function App() {
                     await query(
                       db.auth.signInWithOtp({
                         email,
-                        options: { emailRedirectTo: location.origin },
+                        options: { emailRedirectTo: base },
                       }),
                     );
                     notify("Check your inbox for a sign-in link.");
                   });
                 }}
               >
-                <p>Unlock device sync and reminders for $1 once.</p>
+                <p>
+                  {billing
+                    ? "Unlock device sync and reminders for $1 once."
+                    : "Email sign-in is in testing. The $1 Polar unlock is coming soon."}
+                </p>
                 <button
                   type="button"
+                  disabled={import.meta.env.VITE_GOOGLE_AUTH !== "true"}
                   className="line"
                   onClick={() =>
                     run(() =>
                       query(
                         db.auth.signInWithOAuth({
                           provider: "google",
-                          options: { redirectTo: location.origin },
+                          options: { redirectTo: base },
                         }),
                       ),
                     )
                   }
                 >
-                  Continue with Google
+                  {import.meta.env.VITE_GOOGLE_AUTH === "true"
+                    ? "Continue with Google"
+                    : "Google sign-in coming soon"}
                 </button>
                 <label>
                   Email
@@ -599,29 +623,50 @@ function App() {
                 </button>
               </>
             ))}
+          {modal === "Confirming payment" && (
+            <p>Waiting for Polar to confirm your order…</p>
+          )}
+          {modal === "Payment pending" && (
+            <>
+              <p>
+                Your order hasn’t been confirmed. If you paid, don’t pay again.
+                Check your Polar receipt and refresh to retry.
+              </p>
+              <button className="primary" onClick={() => location.reload()}>
+                Check again
+              </button>
+            </>
+          )}
           {modal === "Unlock Paani" && (
             <>
               <p>
                 Pay $1 once to unlock tracking across devices and voice
                 reminders.{" "}
               </p>
-              {import.meta.env.VITE_TEST_CHECKOUT === "true" ? (
+              {billing ? (
                 <button
                   className="primary"
                   disabled={busy}
                   onClick={() =>
                     run(async () => {
                       const session = await query(
-                        db.functions.invoke("checkout", { body: {} }),
+                        db.functions.invoke("checkout", {
+                          body: { environment: paymentMode },
+                        }),
                       );
                       location.assign(session.url);
                     })
                   }
                 >
-                  Test checkout · $1
+                  {paymentMode === "sandbox"
+                    ? "Test Polar checkout · $1"
+                    : "Pay $1 once with Polar"}
                 </button>
               ) : (
-                <p>Checkout is awaiting provider setup.</p>
+                <p>
+                  Polar checkout isn’t open yet. You can sign out and keep
+                  tracking locally.
+                </p>
               )}
               <button onClick={() => open("Account")}>Account</button>
             </>
@@ -743,7 +788,7 @@ function SettingsForm({ profile: p, user, open, save, run, busy, install }) {
             Share daily progress publicly
           </label>
           {p.shared && (
-            <a href={"/?progress=" + p.slug}>View public progress</a>
+            <a href={base + "?progress=" + p.slug}>View public progress</a>
           )}
           <button
             type="button"

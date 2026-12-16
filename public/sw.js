@@ -7,7 +7,7 @@ self.addEventListener("push", (event) =>
       if (active) active.postMessage(data);
       await self.registration.showNotification("Paani", {
         body: data.body,
-        icon: "/192.png",
+        icon: new URL("192.png", self.registration.scope).href,
         tag: "paani",
         data,
         silent: !!active,
@@ -24,7 +24,10 @@ self.addEventListener("notificationclick", (event) =>
       if (client) {
         await client.focus();
         client.postMessage(data);
-      } else await clients.openWindow("/?say=" + encodeURIComponent(data.line));
+      } else
+        await clients.openWindow(
+          self.registration.scope + "?say=" + encodeURIComponent(data.line),
+        );
     })(),
   ),
 );
