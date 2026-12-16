@@ -1,6 +1,6 @@
 -- Keep secrets in Vault. Only the service_role may read push credentials.
 create extension if not exists pg_cron;
-create extension if not exists pg_net;
+create extension if not exists pg_net with schema extensions;
 select vault.create_secret(encode(extensions.gen_random_bytes(32),'hex'),'paani_cron');
 create function private.push_config(token text, new_keys jsonb) returns jsonb
 language plpgsql security definer set search_path='' as $$
