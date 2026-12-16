@@ -1,5 +1,6 @@
 import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
+import { ClerkProvider, useAuth, useClerk, useUser } from "@clerk/react";
 import {
   Moon,
   Sun,
@@ -27,10 +28,11 @@ import "@fontsource-variable/dm-sans";
 import "@fontsource/noto-sans-devanagari/700.css";
 import Scene from "./Scene";
 import {
-  db,
+  cloud,
+  publishableKey,
   defaults,
   lines,
-  query,
+  apiFetch,
   dateKey,
   worker,
   isIOS,
@@ -94,15 +96,15 @@ function Meter({ total, goal }) {
     </div>
   );
 }
-function App() {
+function Tracker({ auth }) {
   const [dark, theme] = state(read("night", false)),
     [modal, open] = state(""),
     [profile, setProfile] = state(read("profile", defaults)),
     [logs, setLogs] = state(read("logs", [])),
-    [user, login] = state(null),
-    [authReady, setAuthReady] = state(!db),
     [access, allow] = state(false),
     [admin, manage] = state(false);
+  const user = auth.user;
+  const authReady = auth.isLoaded;
   const [voices, setVoices] = state(lines),
     [index, choose] = state(0),
     [talking, talk] = state(""),
@@ -112,8 +114,7 @@ function App() {
     [busy, lock] = state(false),
     [install, prompt] = state(null);
   const activeUser = useRef(null),
-    revision = useRef(0),
-    hasCupColumn = useRef(false);
+    revision = useRef(0);
   activeUser.current = user?.id;
   const dialog = useRef(),
     pending = useRef(url.searchParams.get("say"));
@@ -201,40 +202,18 @@ function App() {
     };
     window.addEventListener("beforeinstallprompt", handler);
     const t = setInterval(() => tick(Date.now()), 15000);
-    const auth = db?.auth.onAuthStateChange((_, s) => {
-      login(s?.user || null);
-      setAuthReady(true);
-    });
     if (worker)
       navigator.serviceWorker
         .register(base + "sw.js")
         .catch((e) => notify(e.message));
     return () => {
       clearInterval(t);
-      auth?.data.subscription.unsubscribe();
       window.removeEventListener("beforeinstallprompt", handler);
     };
   }, []);
-  async function refresh() {
-    const version = ++revision.current;
-    const data = await query(
-      db
-        .from("intake_logs")
-        .select("*")
-        .gte("created_at", new Date(Date.now() - 9 * 86400000).toISOString())
-        .order("created_at"),
-    );
-    if (activeUser.current === user?.id && version === revision.current)
-      setLogs(data);
-  }
   effect(() => {
-    if (!db) return;
+    if (!cloud || !authReady) return;
     let cancelled = false;
-    query(db.from("voice_lines").select("*").order("id"))
-      .then((v) => {
-        if (v.length && !cancelled) setVoices(v);
-      })
-      .catch(() => {});
     if (!user) {
       setVoices(lines);
       setProfile(read("profile", defaults));
@@ -250,17 +229,21 @@ function App() {
     let retry,
       attempts = 0;
     const load = async () => {
-      const [p, ok, role] = await Promise.all([
-        query(db.from("profiles").select("*").single()),
-        query(db.rpc("unlocked")),
-        query(db.from("user_roles").select("*")),
-      ]);
-      if (cancelled) return;
-      hasCupColumn.current = "cup" in p;
-      setProfile({ ...p, cup: p.cup ?? read("cup." + user.id, 250) });
-      allow(ok);
-      manage(!!role.length);
+      const version = ++revision.current;
+      const data = await apiFetch("/api/state", auth.getToken);
+      if (
+        cancelled ||
+        activeUser.current !== user.id ||
+        version !== revision.current
+      )
+        return;
+      setProfile({ ...defaults, ...data.profile });
+      setLogs(data.logs || []);
+      if (data.voices?.length) setVoices(data.voices);
+      allow(data.unlocked);
+      manage(data.admin);
       clearTimeout(retry);
+      const ok = data.unlocked;
       if (!ok && url.searchParams.has("paid") && attempts++ < 12) {
         open("Confirming payment");
         retry = setTimeout(() => load().catch((e) => notify(e.message)), 2500);
@@ -279,28 +262,9 @@ function App() {
             ? ""
             : m,
         );
-        await refresh();
       }
     };
     load().catch((e) => notify(e.message));
-
-    const sub = db
-      .channel("today")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "intake_logs" },
-        () => refresh().catch((e) => notify(e.message)),
-      )
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "profiles" },
-        (e) =>
-          setProfile((prev) => ({
-            ...e.new,
-            cup: e.new.cup ?? prev.cup ?? 250,
-          })),
-      )
-      .subscribe();
     const sync = () => {
       if (document.visibilityState === "visible")
         load().catch((e) => notify(e.message));
@@ -309,10 +273,9 @@ function App() {
     return () => {
       cancelled = true;
       clearTimeout(retry);
-      db.removeChannel(sub);
       document.removeEventListener("visibilitychange", sync);
     };
-  }, [user?.id]);
+  }, [user?.id, authReady]);
   effect(() => {
     const receive = (e) => {
       const id = e.data?.line;
@@ -331,6 +294,12 @@ function App() {
     return () =>
       navigator.serviceWorker?.removeEventListener("message", receive);
   }, [voices, access, authReady, user?.id]);
+  function startSignIn() {
+    if (cloud && auth.openSignIn) {
+      open("");
+      auth.openSignIn();
+    } else open("Sign in");
+  }
   async function drink(undo) {
     unlockAudio();
     if (user && !access) return open("Unlock Paani");
@@ -341,22 +310,13 @@ function App() {
       target: profile.goal,
     };
     if (user) {
-      try {
-        await query(
-          undo
-            ? db.from("intake_logs").delete().eq("id", items.at(-1).id)
-            : db
-                .from("intake_logs")
-                .insert({ user_id: user.id, ml: cup, target: profile.goal }),
-        );
-      } catch (e) {
-        if (String(e?.message || "").includes("intake_logs_ml_check"))
-          throw Error(
-            `Run supabase/cup.sql in Supabase SQL Editor to log ${cup} ml cups.`,
-          );
-        throw e;
-      }
-      await refresh();
+      const res = await apiFetch("/api/state", auth.getToken, {
+        method: "POST",
+        body: undo
+          ? { action: "undo", id: items.at(-1).id }
+          : { action: "drink", ml: cup },
+      });
+      setLogs(res.logs);
     } else {
       const result = undo
         ? logs.filter((l) => l.id !== items.at(-1).id)
@@ -379,20 +339,17 @@ function App() {
     const nextCup = Math.round(Number(value));
     if (!Number.isFinite(nextCup) || nextCup < 1 || nextCup > 5000)
       throw Error("Choose a cup size between 1 and 5000 ml.");
-    const next = { ...profile, cup: nextCup };
     if (user) {
-      localStorage["paani.cup." + user.id] = JSON.stringify(nextCup);
-      if (hasCupColumn.current)
-        await query(
-          db
-            .from("profiles")
-            .update({ cup: nextCup })
-            .eq("user_id", user.id)
-            .select()
-            .single(),
-        );
-    } else localStorage["paani.profile"] = JSON.stringify(next);
-    setProfile(next);
+      const res = await apiFetch("/api/state", auth.getToken, {
+        method: "POST",
+        body: { action: "saveCup", cup: nextCup },
+      });
+      setProfile(res.profile);
+    } else {
+      const next = { ...profile, cup: nextCup };
+      localStorage["paani.profile"] = JSON.stringify(next);
+      setProfile(next);
+    }
     open("");
     notify(`Cup size set to ${nextCup} ml`);
   }
@@ -415,36 +372,33 @@ function App() {
     };
     delete p.cup;
     if (user) {
-      localStorage["paani.cup." + user.id] = JSON.stringify(nextCup);
-      const patch = hasCupColumn.current ? { ...p, cup: nextCup } : p;
-      await query(
-        db
-          .from("profiles")
-          .update(patch)
-          .eq("user_id", user.id)
-          .select()
-          .single(),
-      );
-    } else
+      const res = await apiFetch("/api/state", auth.getToken, {
+        method: "POST",
+        body: { action: "saveProfile", profile: { ...p, cup: nextCup } },
+      });
+      setProfile(res.profile);
+    } else {
       localStorage["paani.profile"] = JSON.stringify({ ...p, cup: nextCup });
-    setProfile({ ...profile, ...p, cup: nextCup });
+      setProfile({ ...profile, ...p, cup: nextCup });
+    }
     choose(0);
     open("");
     notify("Settings saved");
   }
   async function replace(line, file) {
     if (!file) return;
-    const path = crypto.randomUUID() + ".mp3";
-    await query(db.storage.from("voices").upload(path, file));
-    await query(
-      db
-        .from("voice_lines")
-        .update({ audio_path: path, is_custom: true })
-        .eq("id", line.id)
-        .select()
-        .single(),
+    const body = new FormData();
+    body.set("id", line.id);
+    body.set("file", file);
+    const res = await apiFetch("/api/voices", auth.getToken, {
+      method: "POST",
+      body,
+    });
+    setVoices(
+      voices.map((v) =>
+        v === line ? { ...v, audio_path: res.audio_path } : v,
+      ),
     );
-    setVoices(voices.map((v) => (v === line ? { ...v, audio_path: path } : v)));
     notify("Recording updated");
   }
   return (
@@ -465,10 +419,14 @@ function App() {
           <button
             className="sign"
             onClick={() =>
-              open(user ? "Account" : db ? "Sign in" : "Voice packs")
+              user
+                ? open("Account")
+                : cloud
+                  ? startSignIn()
+                  : open("Voice packs")
             }
           >
-            {user ? <UserRound /> : db ? "Sign in" : "Voices"}
+            {user ? <UserRound /> : cloud ? "Sign in" : "Voices"}
             {!user && <ArrowRight size={18} />}
           </button>
         </nav>
@@ -593,12 +551,16 @@ function App() {
               type="button"
               className="primary hero-buy"
               onClick={() =>
-                open(user ? "Unlock Paani" : db ? "Sign in" : "About Paani")
+                user
+                  ? open("Unlock Paani")
+                  : cloud
+                    ? startSignIn()
+                    : open("About Paani")
               }
             >
               {user
                 ? "Unlock lifetime access · $1"
-                : db
+                : cloud
                   ? "Sign in · Unlock for $1 once"
                   : "About Paani · $1 lifetime unlock"}
               <ArrowRight size={18} />
@@ -609,7 +571,9 @@ function App() {
           </div>
         )}
       </main>
-      {!access && <LandingPage {...{ voices, talking, say, user, open }} />}
+      {!access && (
+        <LandingPage {...{ voices, talking, say, user, open, startSignIn }} />
+      )}
       <dialog
         ref={dialog}
         onCancel={() => open("")}
@@ -629,6 +593,7 @@ function App() {
               {...{
                 profile,
                 user,
+                getToken: auth.getToken,
                 open,
                 save,
                 run,
@@ -687,7 +652,7 @@ function App() {
               <h3>A little nudge to drink water.</h3>
               <p>
                 Pick a voice and set your hours.{" "}
-                {db
+                {cloud
                   ? "The one-time unlock is $1. Your tracker works locally before sign-in."
                   : "The $1 unlock, sign-in and notifications are coming later."}{" "}
                 Local drinks stay in this browser.
@@ -706,92 +671,23 @@ function App() {
               <Progress handle="navnihal" />
               <button
                 className="primary"
-                onClick={() => (user || !db ? settings() : open("Sign in"))}
+                onClick={() => (user || !cloud ? settings() : startSignIn())}
               >
-                {user || !db ? "Settings" : "Sign in"}
+                {user || !cloud ? "Settings" : "Sign in"}
               </button>
             </>
           )}
-          {modal === "Sign in" &&
-            (db ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const email = e.target.email.value;
-                  const password = e.target.password?.value;
-                  run(async () => {
-                    if (password)
-                      return query(
-                        db.auth.signInWithPassword({ email, password }),
-                      );
-                    await query(
-                      db.auth.signInWithOtp({
-                        email,
-                        options: { emailRedirectTo: base },
-                      }),
-                    );
-                    notify("Check your inbox for a sign-in link.");
-                  });
-                }}
-              >
-                <p>
-                  {sandbox
-                    ? "Sandbox only. No money will be charged."
-                    : billing
-                      ? "Unlock device sync and reminders for $1 once."
-                      : "Email sign-in is currently limited to the Paani project team. You can keep tracking water on this device without signing in."}
-                </p>
-                <button
-                  type="button"
-                  disabled={import.meta.env.VITE_GOOGLE_AUTH !== "true"}
-                  className="line"
-                  onClick={() =>
-                    run(() =>
-                      query(
-                        db.auth.signInWithOAuth({
-                          provider: "google",
-                          options: { redirectTo: base },
-                        }),
-                      ),
-                    )
-                  }
-                >
-                  {import.meta.env.VITE_GOOGLE_AUTH === "true"
-                    ? "Continue with Google"
-                    : "Google sign-in coming soon"}
-                </button>
-                <label>
-                  Email
-                  <input name="email" type="email" required />
-                </label>
-                {sandbox && (
-                  <label>
-                    Sandbox password
-                    <input
-                      type="password"
-                      name="password"
-                      autoComplete="current-password"
-                      required
-                    />
-                  </label>
-                )}
-                <button disabled={busy} className="primary">
-                  {sandbox
-                    ? "Sign in to test checkout"
-                    : "Email me a sign-in link"}
-                </button>
-              </form>
-            ) : (
-              <>
-                <p>
-                  This preview saves drinks in this browser. Google and email
-                  sign-in, sync and payments need a cloud connection.
-                </p>
-                <button className="primary" onClick={() => open("")}>
-                  Continue locally
-                </button>
-              </>
-            ))}
+          {modal === "Sign in" && (
+            <>
+              <p>
+                This preview saves drinks in this browser. Google and email
+                sign-in, sync and payments need a cloud connection.
+              </p>
+              <button className="primary" onClick={() => open("")}>
+                Continue locally
+              </button>
+            </>
+          )}
           {modal === "Confirming payment" && (
             <p>Waiting for Polar to confirm your order…</p>
           )}
@@ -819,10 +715,13 @@ function App() {
                   disabled={busy}
                   onClick={() =>
                     run(async () => {
-                      const session = await query(
-                        db.functions.invoke("checkout", {
+                      const session = await apiFetch(
+                        "/api/checkout",
+                        auth.getToken,
+                        {
+                          method: "POST",
                           body: { environment: paymentMode },
-                        }),
+                        },
                       );
                       location.assign(session.url);
                     })
@@ -843,18 +742,30 @@ function App() {
           )}
           {modal === "Announce Notifications" && (
             <AnnounceGuide
-              {...{ user, open, run, busy, current, say, notify }}
+              {...{ user, open, startSignIn, run, busy, current, say, notify }}
             />
           )}
           {modal === "Account" && (
             <>
               <p>{user?.email}</p>
+              {auth.openUserProfile && (
+                <button
+                  className="line"
+                  onClick={() => {
+                    open("");
+                    auth.openUserProfile();
+                  }}
+                >
+                  <UserRound />
+                  Manage Clerk account
+                </button>
+              )}
               <button
                 className="line"
                 onClick={() =>
                   run(async () => {
-                    await disconnect(user.id);
-                    await query(db.auth.signOut());
+                    await disconnect(user.id, auth.getToken);
+                    await auth.signOut?.();
                     open("");
                   })
                 }
@@ -917,6 +828,7 @@ function CupForm({ cup: initial, saveCup, run, busy }) {
 function SettingsForm({
   profile: p,
   user,
+  getToken,
   open,
   save,
   run,
@@ -1050,8 +962,8 @@ function SettingsForm({
             onClick={() =>
               run(() =>
                 localStorage.deviceOwner === user.id
-                  ? disconnect(user.id)
-                  : subscribe(user.id),
+                  ? disconnect(user.id, getToken)
+                  : subscribe(user.id, getToken),
               )
             }
           >
@@ -1086,7 +998,7 @@ function SettingsForm({
       ) : (
         <>
           <p>
-            {db
+            {cloud
               ? "Sign in to activate reminders."
               : "This preview saves settings locally. Cloud reminders are unavailable."}
           </p>
@@ -1123,7 +1035,15 @@ function SettingsForm({
     </form>
   );
 }
-function AnnounceGuide({ user, open, busy, current, say, notify }) {
+function AnnounceGuide({
+  user,
+  open,
+  startSignIn,
+  busy,
+  current,
+  say,
+  notify,
+}) {
   const [countdown, setCountdown] = state(0);
   const perm =
     typeof Notification === "undefined"
@@ -1210,11 +1130,11 @@ function AnnounceGuide({ user, open, busy, current, say, notify }) {
         <button
           type="button"
           className="primary"
-          onClick={() => open(user || !db ? "Settings" : "Sign in")}
+          onClick={() => (user || !cloud ? open("Settings") : startSignIn())}
         >
           {user
             ? "Go to Settings to enable"
-            : db
+            : cloud
               ? "Sign in to enable"
               : "Back to Settings"}
         </button>
@@ -1226,7 +1146,7 @@ function AnnounceGuide({ user, open, busy, current, say, notify }) {
     </>
   );
 }
-function LandingPage({ voices, talking, say, user, open }) {
+function LandingPage({ voices, talking, say, user, open, startSignIn }) {
   const packs = [
     {
       pack: "Hindi",
@@ -1246,7 +1166,7 @@ function LandingPage({ voices, talking, say, user, open }) {
     },
   ];
   const primaryAction = () =>
-    open(user ? "Unlock Paani" : db ? "Sign in" : "About Paani");
+    user ? open("Unlock Paani") : cloud ? startSignIn() : open("About Paani");
   return (
     <div className="landing" id="landing-story">
       <section className="lp-section">
@@ -1393,7 +1313,7 @@ function LandingPage({ voices, talking, say, user, open }) {
           <button type="button" className="primary" onClick={primaryAction}>
             {user
               ? "Unlock lifetime access for $1"
-              : db
+              : cloud
                 ? "Sign in & claim $1 lifetime deal"
                 : "About the $1 lifetime deal"}
             <ArrowRight size={18} />
@@ -1418,6 +1338,43 @@ function LandingPage({ voices, talking, say, user, open }) {
     </div>
   );
 }
-createRoot(document.getElementById("root")).render(
-  slug ? <Progress handle={slug} /> : <App />,
-);
+function ClerkApp() {
+  const { isLoaded, isSignedIn, userId, getToken } = useAuth();
+  const { user: clerkUser } = useUser();
+  const clerk = useClerk();
+  const auth = {
+    isLoaded,
+    isSignedIn: Boolean(isSignedIn && userId),
+    user: userId
+      ? {
+          id: userId,
+          email: clerkUser?.primaryEmailAddress?.emailAddress || "",
+        }
+      : null,
+    getToken,
+    openSignIn: () => clerk.openSignIn(),
+    openUserProfile: () => clerk.openUserProfile(),
+    signOut: () => clerk.signOut(),
+  };
+  return <Tracker auth={auth} />;
+}
+function App() {
+  if (slug) return <Progress handle={slug} />;
+  if (!cloud)
+    return (
+      <Tracker
+        auth={{
+          isLoaded: true,
+          isSignedIn: false,
+          user: null,
+          getToken: async () => null,
+        }}
+      />
+    );
+  return (
+    <ClerkProvider publishableKey={publishableKey} afterSignOutUrl={base}>
+      <ClerkApp />
+    </ClerkProvider>
+  );
+}
+createRoot(document.getElementById("root")).render(<App />);

@@ -1,13 +1,12 @@
-import { createClient } from "@supabase/supabase-js";
 import packs from "./lines.json";
 const {
-  VITE_SUPABASE_URL: url,
-  VITE_SUPABASE_PUBLISHABLE_KEY: key,
+  VITE_CLERK_PUBLISHABLE_KEY: clerkKey,
   VITE_VAPID_PUBLIC_KEY: vapid,
   VITE_ENABLE_PUSH: enable,
   VITE_PRODUCTION_HOST: prodHosts,
 } = import.meta.env;
-export const db = url && key ? createClient(url, key) : null;
+export const publishableKey = clerkKey || "";
+export const cloud = Boolean(publishableKey);
 export const defaults = {
   goal: 2000,
   unit: "glasses",
@@ -22,9 +21,21 @@ export const defaults = {
 export const lines = Object.entries(packs).flatMap(([pack, texts]) =>
   texts.map((text, i) => ({ id: pack + i, pack, text })),
 );
-export async function query(request) {
-  const { data, error } = await request;
-  if (error) throw error;
+export async function apiFetch(path, getToken, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (getToken) {
+    const token = await getToken();
+    if (!token) throw Error("Please sign in again.");
+    headers.Authorization = "Bearer " + token;
+  }
+  let body = options.body;
+  if (body && !(body instanceof FormData) && typeof body !== "string") {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(body);
+  }
+  const res = await fetch(path, { ...options, headers, body });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw Error(data?.error || "Request failed.");
   return data;
 }
 export function dateKey(time, zone) {
@@ -45,14 +56,14 @@ const allowedHosts = (prodHosts || "")
   .map((h) => h.trim())
   .filter(Boolean);
 export const worker = !!(
-  db &&
+  cloud &&
   import.meta.env.PROD &&
   enable === "true" &&
   vapid &&
   "serviceWorker" in navigator &&
   allowedHosts.includes(location.hostname)
 );
-export async function subscribe(uid) {
+export async function subscribe(uid, getToken) {
   unlockAudio();
   if (isIOS && !isStandalone)
     throw Error(
@@ -67,19 +78,23 @@ export async function subscribe(uid) {
     userVisibleOnly: true,
     applicationServerKey: vapid,
   });
-  await query(db.rpc("register_device", { device: sub.toJSON() }));
+  await apiFetch("/api/state", getToken, {
+    method: "POST",
+    body: { action: "subscribe", device: sub.toJSON() },
+  });
   localStorage.deviceOwner = uid;
 }
-export async function disconnect(uid) {
+export async function disconnect(uid, getToken) {
   if (worker && localStorage.deviceOwner === uid) {
     const sub = await (
       await navigator.serviceWorker.ready
     ).pushManager.getSubscription();
     if (sub) {
-      await query(
-        db.from("push_subscriptions").delete().eq("endpoint", sub.endpoint),
-      );
-      await sub.unsubscribe();
+      await apiFetch("/api/state", getToken, {
+        method: "POST",
+        body: { action: "unsubscribe", endpoint: sub.endpoint },
+      }).catch(() => {});
+      await sub.unsubscribe().catch(() => {});
     }
     delete localStorage.deviceOwner;
   }
@@ -159,10 +174,7 @@ export function play(line, done) {
   audio.volume = 1;
   window.speechSynthesis?.cancel();
   const localSrc = import.meta.env.BASE_URL + "audio/" + line.id + ".mp3";
-  const remoteSrc =
-    line.audio_path && db
-      ? db.storage.from("voices").getPublicUrl(line.audio_path).data.publicUrl
-      : "";
+  const remoteSrc = line.audio_path || "";
   const start = (src, fallbackSrc) => {
     if (token !== playToken) return;
     audio.onended = () => {
@@ -172,9 +184,10 @@ export function play(line, done) {
       }
     };
     audio.onerror = () => {
-      if (token !== playToken) return;
-      if (fallbackSrc) return start(fallbackSrc, "");
-      speak(line, token, done);
+      if (token === playToken) {
+        if (fallbackSrc) return start(fallbackSrc, "");
+        speak(line, token, done);
+      }
     };
     audio.src = src;
     audio
@@ -196,6 +209,8 @@ export function play(line, done) {
   start(remoteSrc || localSrc, remoteSrc ? localSrc : "");
 }
 export async function publicProgress(slug) {
-  if (!db) return null;
-  return (await query(db.rpc("progress", { handle: slug })))[0];
+  if (!cloud) return null;
+  const res = await fetch("/api/progress?handle=" + encodeURIComponent(slug));
+  if (!res.ok) return null;
+  return res.json();
 }

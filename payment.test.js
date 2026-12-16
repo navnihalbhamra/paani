@@ -2,10 +2,7 @@ import { createPolar, webhooks } from "@polar-sh/sdk/2026-10";
 import { Webhook } from "standardwebhooks";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  createCheckout,
-  receipt,
-} from "./supabase/functions/_shared/payment.js";
+import { createCheckout, receipt } from "./api/_lib/payment.js";
 const user = {
   id: "11111111-1111-4111-8111-111111111111",
   email: "tester@example.com",
@@ -93,6 +90,14 @@ test("signed Polar order grants the correct account, including when tax is added
     user_id: user.id,
     session_id: payload.checkout_id,
   });
+  const clerkId = "user_3NYaxHQjD6z87Y3bq0mVkdhkUZH";
+  assert.deepEqual(
+    await send({
+      customer: { external_id: clerkId },
+      metadata: { paani_user_id: clerkId },
+    }),
+    { user_id: clerkId, session_id: payload.checkout_id },
+  );
   for (const override of [
     { customer: {} },
     { metadata: {} },

@@ -13,21 +13,26 @@
   "keywords": [],
   "type": "module",
   "dependencies": {
+    "@clerk/backend": "^3.39.1",
+    "@clerk/react": "^6.22.2",
     "@electric-sql/pglite": "0.6.3",
     "@fontsource-variable/dm-sans": "5.3.1",
     "@fontsource-variable/nunito": "5.3.1",
     "@fontsource/noto-sans-devanagari": "5.3.2",
+    "@polar-sh/sdk": "^1.6.0",
     "@supabase/supabase-js": "2.120.1",
+    "@vercel/blob": "^2.9.0",
+    "@vercel/schedules": "^0.0.4",
     "lucide-react": "1.93.0",
     "playwright": "1.66.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sharp": "0.35.6",
-    "vite": "8.4.4"
+    "vite": "8.4.4",
+    "web-push": "^4.0.0"
   },
   "license": "MIT",
   "devDependencies": {
-    "@polar-sh/sdk": "1.6.0",
     "prettier": "3.10.3",
     "standardwebhooks": "1.4.2"
   }
