@@ -185,6 +185,16 @@ i,
   background: #128afa;
   color: white;
 }
+.voice-prompt {
+  background: #128afa;
+  color: white;
+  padding: 10px 18px;
+  border-radius: 24px;
+  font-size: 14px;
+  font-weight: 800;
+  margin-bottom: 12px;
+  box-shadow: 0 4px 14px #0b5bb540;
+}
 .friend {
   position: relative;
   height: clamp(150px, 23vh, 236px);

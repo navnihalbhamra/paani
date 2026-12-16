@@ -30,8 +30,12 @@ import {
   query,
   dateKey,
   worker,
+  isIOS,
+  isStandalone,
   subscribe,
   disconnect,
+  testNotification,
+  unlockAudio,
   play,
   publicProgress,
 } from "./data";
@@ -93,11 +97,13 @@ function App() {
     [profile, setProfile] = state(read("profile", defaults)),
     [logs, setLogs] = state(read("logs", [])),
     [user, login] = state(null),
+    [authReady, setAuthReady] = state(!db),
     [access, allow] = state(false),
     [admin, manage] = state(false);
   const [voices, setVoices] = state(lines),
     [index, choose] = state(0),
     [talking, talk] = state(""),
+    [pendingVoice, setPendingVoice] = state(null),
     [now, tick] = state(Date.now()),
     [message, notify] = state(""),
     [busy, lock] = state(false),
@@ -132,10 +138,14 @@ function App() {
   const glass = profile.unit === "glasses",
     unit = glass ? 250 : 1;
   function say(line) {
+    setPendingVoice(null);
     talk(line.id);
     play(line, (err) => {
       talk("");
-      if (typeof err === "string") notify(err);
+      if (err === "blocked") {
+        setPendingVoice(line);
+        notify("Tap anywhere to hear your voice reminder.");
+      } else if (typeof err === "string") notify(err);
     });
   }
   async function run(fn) {
@@ -162,13 +172,33 @@ function App() {
     return () => clearTimeout(t);
   }, [message]);
   effect(() => {
+    if (!pendingVoice) return;
+    const resume = () => {
+      const line = pendingVoice;
+      setPendingVoice(null);
+      say(line);
+    };
+    window.addEventListener("pointerdown", resume, {
+      once: true,
+      capture: true,
+    });
+    window.addEventListener("keydown", resume, { once: true, capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", resume, { capture: true });
+      window.removeEventListener("keydown", resume, { capture: true });
+    };
+  }, [pendingVoice]);
+  effect(() => {
     const handler = (e) => {
       e.preventDefault();
       prompt(e);
     };
     window.addEventListener("beforeinstallprompt", handler);
     const t = setInterval(() => tick(Date.now()), 15000);
-    const auth = db?.auth.onAuthStateChange((_, s) => login(s?.user || null));
+    const auth = db?.auth.onAuthStateChange((_, s) => {
+      login(s?.user || null);
+      setAuthReady(true);
+    });
     if (worker)
       navigator.serviceWorker
         .register(base + "sw.js")
@@ -279,16 +309,17 @@ function App() {
         say(line);
       }
     };
-    if (pending.current && access) {
+    if (pending.current && ((user && access) || (authReady && !user))) {
       receive({ data: { line: pending.current } });
       pending.current = null;
-      history.replaceState({}, "", location.pathname);
+      history.replaceState({}, "", base);
     }
     navigator.serviceWorker?.addEventListener("message", receive);
     return () =>
       navigator.serviceWorker?.removeEventListener("message", receive);
-  }, [voices, access]);
+  }, [voices, access, authReady, user?.id]);
   async function drink(undo) {
+    unlockAudio();
     if (user && !access) return open("Unlock Paani");
     const item = {
       id: crypto.randomUUID(),
@@ -323,6 +354,7 @@ function App() {
     open(user && !access ? "Unlock Paani" : "Settings");
   }
   async function save(e) {
+    unlockAudio();
     const data = Object.fromEntries(new FormData(e.target));
     if (data.wake === data.sleep)
       throw Error("Choose different wake and sleep times.");
@@ -384,6 +416,16 @@ function App() {
         </nav>
       </header>
       <main>
+        {pendingVoice && !modal && (
+          <button
+            type="button"
+            className="voice-prompt"
+            onClick={() => say(pendingVoice)}
+          >
+            <Volume2 size={18} />
+            Tap to play: “{pendingVoice.text}”
+          </button>
+        )}
         <button
           className={"bubble " + (talking ? "playing" : "")}
           onClick={() => say(current)}
@@ -499,7 +541,18 @@ function App() {
           </div>
           {modal === "Settings" && (
             <SettingsForm
-              {...{ profile, user, open, save, run, busy, install, admin }}
+              {...{
+                profile,
+                user,
+                open,
+                save,
+                run,
+                busy,
+                install,
+                admin,
+                current,
+                say,
+              }}
             />
           )}
           {modal === "Voice packs" && (
@@ -719,7 +772,17 @@ function App() {
     </>
   );
 }
-function SettingsForm({ profile: p, user, open, save, run, busy, install }) {
+function SettingsForm({
+  profile: p,
+  user,
+  open,
+  save,
+  run,
+  busy,
+  install,
+  current,
+  say,
+}) {
   const [unit, set] = state(p.unit);
   return (
     <form
@@ -828,6 +891,21 @@ function SettingsForm({ profile: p, user, open, save, run, busy, install }) {
             {localStorage.deviceOwner === user.id ? "Disable" : "Enable"}{" "}
             reminders here
           </button>
+          {localStorage.deviceOwner === user.id && (
+            <button
+              type="button"
+              className="line"
+              onClick={() =>
+                run(async () => {
+                  say(current);
+                  await testNotification(current);
+                })
+              }
+            >
+              <Volume2 />
+              Test voice notification
+            </button>
+          )}
         </>
       ) : (
         <p>
@@ -837,11 +915,15 @@ function SettingsForm({ profile: p, user, open, save, run, busy, install }) {
         </p>
       )}
       <details>
-        <summary>Install on this device</summary>
+        <summary>
+          {isIOS && !isStandalone
+            ? "Install & voice setup on iPhone"
+            : "Install & voice on this device"}
+        </summary>
         <p>
-          Use your browser’s Install or Add to Home Screen option. On iPhone,
-          use Safari’s Share menu first, then enable reminders in the installed
-          app. When closed, tap the notification for audio.
+          {isIOS
+            ? "In Safari, tap Share → Add to Home Screen, then open Paani from your Home Screen and enable reminders. For hands-free Siri voice alerts while locked (with AirPods or CarPlay), turn on Settings → Notifications → Announce Notifications for Paani. Otherwise, tap any reminder to hear the voice clip."
+            : "Use your browser’s Install or Add to Home Screen option. On iPhone, use Safari’s Share → Add to Home Screen first, then enable reminders in the installed app. When closed, tap the notification for voice audio."}
         </p>
         {install && (
           <button type="button" onClick={() => install.prompt()}>

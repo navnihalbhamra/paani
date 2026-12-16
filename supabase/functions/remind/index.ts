@@ -73,6 +73,7 @@ Deno.serve(async (req) => {
           await push.sendNotification(device, JSON.stringify({ line, body }), {
             TTL: 300,
             timeout: 10000,
+            urgency: "high",
           });
         } catch (e) {
           if (

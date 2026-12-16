@@ -5,6 +5,7 @@ const {
   VITE_SUPABASE_PUBLISHABLE_KEY: key,
   VITE_VAPID_PUBLIC_KEY: vapid,
   VITE_ENABLE_PUSH: enable,
+  VITE_PRODUCTION_HOST: prodHosts,
 } = import.meta.env;
 export const db = url && key ? createClient(url, key) : null;
 export const defaults = {
@@ -30,15 +31,32 @@ export function dateKey(time, zone) {
     new Date(time),
   );
 }
+export const isIOS =
+  typeof navigator !== "undefined" &&
+  (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+export const isStandalone =
+  typeof window !== "undefined" &&
+  (window.matchMedia?.("(display-mode: standalone)").matches ||
+    navigator.standalone === true);
+const allowedHosts = (prodHosts || "")
+  .split(",")
+  .map((h) => h.trim())
+  .filter(Boolean);
 export const worker = !!(
   db &&
   import.meta.env.PROD &&
   enable === "true" &&
   vapid &&
   "serviceWorker" in navigator &&
-  location.hostname === import.meta.env.VITE_PRODUCTION_HOST
+  allowedHosts.includes(location.hostname)
 );
 export async function subscribe(uid) {
+  unlockAudio();
+  if (isIOS && !isStandalone)
+    throw Error(
+      "On iPhone, tap Share → Add to Home Screen first, then open Paani from your Home Screen.",
+    );
   if (!worker || !("PushManager" in window))
     throw Error("Push is unavailable in this build or browser.");
   if ((await Notification.requestPermission()) !== "granted")
@@ -65,31 +83,116 @@ export async function disconnect(uid) {
     delete localStorage.deviceOwner;
   }
 }
-let audio;
+export async function testNotification(line) {
+  if (!("Notification" in window) || Notification.permission !== "granted")
+    throw Error("Enable reminders on this device first.");
+  const payload = { line: line.id, body: line.text };
+  const reg = await navigator.serviceWorker?.ready;
+  if (reg) {
+    await reg.showNotification("Paani", {
+      body: line.text,
+      icon: new URL("192.png", reg.scope).href,
+      tag: "paani-test",
+      renotify: true,
+      data: payload,
+    });
+  } else {
+    new Notification("Paani", { body: line.text });
+  }
+}
+let audio,
+  unlocked = false,
+  playToken = 0,
+  speaking = false;
+const silentWav =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+export function unlockAudio() {
+  if (unlocked || typeof Audio === "undefined") return;
+  if (!audio) audio = new Audio();
+  if (speaking || !audio.paused) return;
+  audio.src = silentWav;
+  audio.volume = 0;
+  audio
+    .play()
+    .then(() => {
+      if (!speaking) {
+        audio.pause();
+        audio.volume = 1;
+      }
+      unlocked = true;
+    })
+    .catch(() => {
+      audio.volume = 1;
+    });
+}
+function speak(line, token, done) {
+  if (!window.speechSynthesis) return done("Audio unavailable.");
+  const s = new SpeechSynthesisUtterance(line.text);
+  s.lang = {
+    Hindi: "hi-IN",
+    Punjabi: "pa-IN",
+    English: "en-IN",
+    Hinglish: "en-IN",
+  }[line.pack];
+  s.onend = () => {
+    if (token === playToken) {
+      speaking = false;
+      done();
+    }
+  };
+  s.onerror = () => {
+    if (token === playToken) {
+      speaking = false;
+      done("Tap the speaker to play.");
+    }
+  };
+  speechSynthesis.speak(s);
+}
 export function play(line, done) {
-  audio?.pause();
+  const token = ++playToken;
+  speaking = true;
+  if (!audio) audio = new Audio();
+  audio.onended = null;
+  audio.onerror = null;
+  audio.pause();
+  audio.volume = 1;
   window.speechSynthesis?.cancel();
-  audio = new Audio(
-    line.audio_path
+  const localSrc = import.meta.env.BASE_URL + "audio/" + line.id + ".mp3";
+  const remoteSrc =
+    line.audio_path && db
       ? db.storage.from("voices").getPublicUrl(line.audio_path).data.publicUrl
-      : import.meta.env.BASE_URL + "audio/" + line.id + ".mp3",
-  );
-  audio.onended = done;
-  const current = audio;
-  audio.play().catch(() => {
-    if (current !== audio) return;
-    if (!window.speechSynthesis) return done("Audio unavailable.");
-    const s = new SpeechSynthesisUtterance(line.text);
-    s.lang = {
-      Hindi: "hi-IN",
-      Punjabi: "pa-IN",
-      English: "en-IN",
-      Hinglish: "en-IN",
-    }[line.pack];
-    s.onend = () => done();
-    s.onerror = () => done("Tap the speaker to play.");
-    speechSynthesis.speak(s);
-  });
+      : "";
+  const start = (src, fallbackSrc) => {
+    if (token !== playToken) return;
+    audio.onended = () => {
+      if (token === playToken) {
+        speaking = false;
+        done();
+      }
+    };
+    audio.onerror = () => {
+      if (token !== playToken) return;
+      if (fallbackSrc) return start(fallbackSrc, "");
+      speak(line, token, done);
+    };
+    audio.src = src;
+    audio
+      .play()
+      .then(() => {
+        unlocked = true;
+      })
+      .catch((err) => {
+        if (token !== playToken) return;
+        if (err?.name === "NotAllowedError") {
+          speaking = false;
+          done("blocked");
+          return;
+        }
+        if (fallbackSrc) return start(fallbackSrc, "");
+        speak(line, token, done);
+      });
+  };
+  start(remoteSrc || localSrc, remoteSrc ? localSrc : "");
 }
 export async function publicProgress(slug) {
   if (!db) return null;
